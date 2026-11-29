@@ -54,6 +54,19 @@ function normalizarSeccion(sec) {
   return digitos ? digitos.padStart(4, '0') : '';
 }
 
+function normalizarCP(cp) {
+  const digitos = String(cp || '').replace(/\D/g, '');
+  return digitos.length === 5 ? digitos : '';
+}
+
+function normalizarFechaNacimiento(fechaRaw) {
+  const txt = String(fechaRaw || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(txt)) return txt;
+  const match = txt.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
+  if (match) return `${match[3]}-${match[2]}-${match[1]}`;
+  return '';
+}
+
 function normalizarVigencia(vig) {
   const coincidencias = String(vig || '').match(/\b(19\d{2}|20\d{2})\b/g);
   if (!coincidencias || coincidencias.length === 0) return null;
@@ -157,19 +170,31 @@ async function inicializarBD() {
 
     CREATE TABLE IF NOT EXISTS estructura (
       id SERIAL PRIMARY KEY,
+      folio VARCHAR(40),
       rol VARCHAR(100) NOT NULL,
       zona INTEGER NOT NULL,
       ruta INTEGER,
       seccion TEXT NOT NULL,
+      apellido_paterno VARCHAR(120),
+      apellido_materno VARCHAR(120),
       nombres VARCHAR(150) NOT NULL,
       apellidos VARCHAR(150) NOT NULL,
+      fecha_nacimiento VARCHAR(20),
       telefono VARCHAR(30),
       correo VARCHAR(150),
-      localidad VARCHAR(200),
+      localidad VARCHAR(250),
+      municipio VARCHAR(120) DEFAULT 'CUNDUACAN',
+      codigo_postal VARCHAR(10),
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS folio VARCHAR(40);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_paterno VARCHAR(120);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_materno VARCHAR(120);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS fecha_nacimiento VARCHAR(20);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS correo VARCHAR(150);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS municipio VARCHAR(120) DEFAULT 'CUNDUACAN';
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS codigo_postal VARCHAR(10);
 
     CREATE TABLE IF NOT EXISTS configuracion_zonas (
       zona INTEGER PRIMARY KEY,
@@ -212,15 +237,22 @@ app.post('/api/ine/escanear', async (req, res) => {
 
     const prompt =
       'Lee esta credencial INE/IFE de México (original o copia). Devuelve JSON exacto: ' +
-      'es_ine_valida (boolean), apellidos (mayúsculas sin acentos), nombres (mayúsculas sin acentos), ' +
+      'es_ine_valida (boolean), ' +
+      'apellido_paterno (primer apellido en mayúsculas sin acentos), ' +
+      'apellido_materno (segundo apellido en mayúsculas sin acentos), ' +
+      'apellidos (ambos apellidos juntos en mayúsculas sin acentos), ' +
+      'nombres (nombre o nombres en mayúsculas sin acentos), ' +
+      'fecha_nacimiento (fecha de nacimiento en formato YYYY-MM-DD), ' +
       'curp (18 caracteres alfanuméricos en mayúsculas sin espacios), ' +
       'clave_elector (18 caracteres alfanuméricos en mayúsculas sin espacios), ' +
       'seccion (4 dígitos), ' +
       'vigencia (año de vencimiento de 4 dígitos impreso en el campo VIGENCIA; si aparece un rango como 2016-2026, devuelve el año final), ' +
-      'localidad (dirección completa del domicilio: calle, número exterior/interior, manzana/lote, carretera/km y colonia, ranchería, ejido o poblado en mayúsculas sin acentos; EXCLUYE únicamente el código postal de 5 dígitos, el municipio y el estado).';
+      'localidad (dirección del domicilio: calle, número exterior/interior, manzana/lote, carretera/km y colonia, ranchería, ejido o poblado en mayúsculas sin acentos; EXCLUYE código postal, municipio y estado), ' +
+      'municipio (nombre del municipio en mayúsculas sin acentos, ej. CUNDUACAN), ' +
+      'codigo_postal (código postal de 5 dígitos impreso en el domicilio).';
 
     const response = await generarRapidoConReintentos(ai, {
-      model: 'gemini-3.8-flash',
+      model: 'gemini-2.5-flash',
       contents: [
         {
           role: 'user',
@@ -243,15 +275,34 @@ app.post('/api/ine/escanear', async (req, res) => {
           type: Type.OBJECT,
           properties: {
             es_ine_valida: { type: Type.BOOLEAN },
+            apellido_paterno: { type: Type.STRING },
+            apellido_materno: { type: Type.STRING },
             apellidos: { type: Type.STRING },
             nombres: { type: Type.STRING },
+            fecha_nacimiento: { type: Type.STRING },
             curp: { type: Type.STRING },
             clave_elector: { type: Type.STRING },
             seccion: { type: Type.STRING },
             vigencia: { type: Type.STRING },
-            localidad: { type: Type.STRING }
+            localidad: { type: Type.STRING },
+            municipio: { type: Type.STRING },
+            codigo_postal: { type: Type.STRING }
           },
-          required: ['es_ine_valida', 'apellidos', 'nombres', 'curp', 'clave_elector', 'seccion', 'vigencia', 'localidad']
+          required: [
+            'es_ine_valida',
+            'apellido_paterno',
+            'apellido_materno',
+            'apellidos',
+            'nombres',
+            'fecha_nacimiento',
+            'curp',
+            'clave_elector',
+            'seccion',
+            'vigencia',
+            'localidad',
+            'municipio',
+            'codigo_postal'
+          ]
         }
       }
     });
@@ -281,18 +332,26 @@ app.post('/api/ine/escanear', async (req, res) => {
 
     const seccionNorm = normalizarSeccion(datos.seccion);
     const esSeccionCunduacan = SECCIONES_CUNDUACAN.has(seccionNorm);
+    const apPaterno = normalizarTexto(datos.apellido_paterno);
+    const apMaterno = normalizarTexto(datos.apellido_materno);
+    const apellidosComp = normalizarTexto(datos.apellidos) || `${apPaterno} ${apMaterno}`.trim();
 
     return res.json({
       ok: true,
       datos: {
         es_ine_valida: true,
         nombres: normalizarTexto(datos.nombres),
-        apellidos: normalizarTexto(datos.apellidos),
+        apellido_paterno: apPaterno,
+        apellido_materno: apMaterno,
+        apellidos: apellidosComp,
+        fecha_nacimiento: normalizarFechaNacimiento(datos.fecha_nacimiento),
         curp: normalizarCodigoINE(datos.curp),
         clave_elector: normalizarCodigoINE(datos.clave_elector),
         seccion: seccionNorm,
         vigencia: anioVigencia,
         localidad: limpiarDireccionINE(datos.localidad),
+        municipio: normalizarTexto(datos.municipio) || 'CUNDUACAN',
+        codigo_postal: normalizarCP(datos.codigo_postal),
         es_seccion_cunduacan: esSeccionCunduacan
       }
     });
@@ -674,7 +733,7 @@ app.post('/api/promotores/importar', async (req, res) => {
 });
 
 // ==========================================
-// CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS (SIN DATOS PERSONALES)
+// CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS
 // ==========================================
 app.get('/api/zonas-config', async (_req, res) => {
   try {
@@ -766,7 +825,27 @@ app.get('/api/estructura', async (_req, res) => {
 
 app.post('/api/estructura', async (req, res) => {
   try {
-    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, correo, localidad } = req.body;
+    const {
+      rol,
+      zona,
+      ruta,
+      secciones,
+      apellido_paterno,
+      apellido_materno,
+      nombres,
+      fecha_nacimiento,
+      telefono,
+      correo,
+      localidad,
+      municipio,
+      codigo_postal
+    } = req.body;
+
+    const apPaterno = normalizarTexto(apellido_paterno);
+    const apMaterno = normalizarTexto(apellido_materno);
+    const apellidosComp = `${apPaterno} ${apMaterno}`.trim();
+    const nombresNorm = normalizarTexto(nombres);
+
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
       : String(secciones || '')
@@ -775,21 +854,38 @@ app.post('/api/estructura', async (req, res) => {
           .filter(Boolean)
           .join(', ');
 
-    await pool.query(
-      'INSERT INTO estructura (rol, zona, ruta, seccion, nombres, apellidos, telefono, correo, localidad) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+    const inserted = await pool.query(
+      `INSERT INTO estructura (
+        rol, zona, ruta, seccion, apellido_paterno, apellido_materno, nombres, apellidos,
+        fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      RETURNING *`,
       [
         rol,
         Number(zona),
         ruta ? Number(ruta) : null,
         seccionesTexto,
-        normalizarTexto(nombres),
-        normalizarTexto(apellidos),
+        apPaterno,
+        apMaterno,
+        nombresNorm,
+        apellidosComp,
+        normalizarFechaNacimiento(fecha_nacimiento),
         String(telefono || '').trim(),
         normalizarCorreo(correo),
-        normalizarTexto(localidad)
+        normalizarTexto(localidad),
+        normalizarTexto(municipio) || 'CUNDUACAN',
+        normalizarCP(codigo_postal)
       ]
     );
-    res.json({ ok: true });
+
+    const row = inserted.rows[0];
+    const folioGenerado = `EST-2027-${String(row.id).padStart(4, '0')}`;
+    const updated = await pool.query(
+      'UPDATE estructura SET folio = $1 WHERE id = $2 RETURNING *',
+      [folioGenerado, row.id]
+    );
+
+    res.json({ ok: true, registro: updated.rows[0] });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al guardar en estructura.' });
@@ -798,7 +894,27 @@ app.post('/api/estructura', async (req, res) => {
 
 app.patch('/api/estructura/:id/editar', async (req, res) => {
   try {
-    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, correo, localidad } = req.body;
+    const {
+      rol,
+      zona,
+      ruta,
+      secciones,
+      apellido_paterno,
+      apellido_materno,
+      nombres,
+      fecha_nacimiento,
+      telefono,
+      correo,
+      localidad,
+      municipio,
+      codigo_postal
+    } = req.body;
+
+    const apPaterno = normalizarTexto(apellido_paterno);
+    const apMaterno = normalizarTexto(apellido_materno);
+    const apellidosComp = `${apPaterno} ${apMaterno}`.trim();
+    const nombresNorm = normalizarTexto(nombres);
+
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
       : String(secciones || '')
@@ -807,22 +923,47 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
           .filter(Boolean)
           .join(', ');
 
-    await pool.query(
-      'UPDATE estructura SET rol = $1, zona = $2, ruta = $3, seccion = $4, nombres = $5, apellidos = $6, telefono = $7, correo = $8, localidad = $9 WHERE id = $10',
+    const folioActual = `EST-2027-${String(req.params.id).padStart(4, '0')}`;
+
+    const updated = await pool.query(
+      `UPDATE estructura SET
+        folio = COALESCE(NULLIF(folio, ''), $1),
+        rol = $2,
+        zona = $3,
+        ruta = $4,
+        seccion = $5,
+        apellido_paterno = $6,
+        apellido_materno = $7,
+        nombres = $8,
+        apellidos = $9,
+        fecha_nacimiento = $10,
+        telefono = $11,
+        correo = $12,
+        localidad = $13,
+        municipio = $14,
+        codigo_postal = $15
+      WHERE id = $16
+      RETURNING *`,
       [
+        folioActual,
         rol,
         Number(zona),
         ruta ? Number(ruta) : null,
         seccionesTexto,
-        normalizarTexto(nombres),
-        normalizarTexto(apellidos),
+        apPaterno,
+        apMaterno,
+        nombresNorm,
+        apellidosComp,
+        normalizarFechaNacimiento(fecha_nacimiento),
         String(telefono || '').trim(),
         normalizarCorreo(correo),
         normalizarTexto(localidad),
+        normalizarTexto(municipio) || 'CUNDUACAN',
+        normalizarCP(codigo_postal),
         req.params.id
       ]
     );
-    res.json({ ok: true });
+    res.json({ ok: true, registro: updated.rows[0] });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al editar estructura.' });
@@ -837,7 +978,9 @@ app.post('/api/estructura/importar', async (req, res) => {
     for (const r of registros) {
       const zonaNum = Number(r.zona);
       const nombresNorm = normalizarTexto(r.nombres);
-      const apellidosNorm = normalizarTexto(r.apellidos);
+      const apPaterno = normalizarTexto(r.apellido_paterno);
+      const apMaterno = normalizarTexto(r.apellido_materno);
+      const apellidosNorm = normalizarTexto(r.apellidos) || `${apPaterno} ${apMaterno}`.trim();
       if (!zonaNum || !nombresNorm || !apellidosNorm) continue;
 
       const rolFinal = String(r.rol || '').trim() || 'Jefe de Sección';
@@ -848,19 +991,33 @@ app.post('/api/estructura/importar', async (req, res) => {
         .filter(Boolean)
         .join(', ');
 
-      await pool.query(
-        'INSERT INTO estructura (rol, zona, ruta, seccion, nombres, apellidos, telefono, correo, localidad) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      const ins = await pool.query(
+        `INSERT INTO estructura (
+          rol, zona, ruta, seccion, apellido_paterno, apellido_materno, nombres, apellidos,
+          fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        RETURNING id`,
         [
           rolFinal,
           zonaNum,
           rutaNum,
           seccionesTexto,
+          apPaterno,
+          apMaterno,
           nombresNorm,
           apellidosNorm,
+          normalizarFechaNacimiento(r.fecha_nacimiento),
           String(r.telefono || '').trim(),
           normalizarCorreo(r.correo),
-          normalizarTexto(r.localidad)
+          normalizarTexto(r.localidad),
+          normalizarTexto(r.municipio) || 'CUNDUACAN',
+          normalizarCP(r.codigo_postal)
         ]
+      );
+      const newId = ins.rows[0].id;
+      await pool.query(
+        'UPDATE estructura SET folio = $1 WHERE id = $2',
+        [`EST-2027-${String(newId).padStart(4, '0')}`, newId]
       );
       insertados++;
     }

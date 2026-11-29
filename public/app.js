@@ -12,6 +12,16 @@ const RUTAS_CUNDUACAN = Array.from({ length: 37 }, (_, i) => i + 1);
 const META_SIMPATIZANTES_PROMOTOR = 15;
 const REGISTROS_POR_PAGINA = 30;
 
+const DECLARACION_COMPROMISO_DEFAULT =
+`Por medio de la presente cédula, manifiesto mi voluntad libre y consciente de integrarme como participante activo en las tareas de organización, promoción y movilización ciudadana dentro de Movimiento Ciudadano, sumándome a los trabajos del Proyecto Chelo Cano, bajo los siguientes compromisos:
+- Conducirme con respeto, civilidad, honestidad y apego a los principios democráticos y documentos básicos de Movimiento Ciudadano.
+- Participar de manera solidaria y responsable en las actividades territoriales, brigadas informativas y acciones de movilización asignadas en mi sección o comunidad.
+- Fomentar el diálogo respetuoso con la ciudadanía, promoviendo propuestas constructivas y evitando cualquier forma de descalificación o violencia política.
+- Resguardar con confidencialidad la información operativa y los datos personales a los que tenga acceso con motivo de mi participación.`;
+
+const AVISO_PRIVACIDAD_DEFAULT =
+`AVISO DE PRIVACIDAD: Los datos personales recabados en la presente cédula serán protegidos, incorporados y resguardados con estricta confidencialidad conforme a la legislación aplicable en materia de protección de datos personales, utilizándose exclusivamente para fines de organización interna, acreditación y coordinación territorial del Proyecto Chelo Cano.`;
+
 let usuarioActual = null;
 let cacheAvances = [];
 let cacheSimpatizantes = [];
@@ -77,6 +87,43 @@ function parsearDetalleRutas(cfg) {
     ruta: r,
     secciones: idx === 0 ? secciones : []
   }));
+}
+
+// ==========================================
+// TEXTOS EDITABLES Y CARGA .TXT PARA PDF ACTIVISMO
+// ==========================================
+function inicializarTextosCedulaPDF() {
+  const txtDecl = document.getElementById('est-declaracion-txt');
+  const txtPriv = document.getElementById('est-aviso-privacidad');
+  if (!txtDecl || !txtPriv) return;
+
+  txtDecl.value = localStorage.getItem('pdf_declaracion_compromiso') || DECLARACION_COMPROMISO_DEFAULT;
+  txtPriv.value = localStorage.getItem('pdf_aviso_privacidad') || AVISO_PRIVACIDAD_DEFAULT;
+
+  txtDecl.addEventListener('input', () => {
+    localStorage.setItem('pdf_declaracion_compromiso', txtDecl.value);
+  });
+  txtPriv.addEventListener('input', () => {
+    localStorage.setItem('pdf_aviso_privacidad', txtPriv.value);
+  });
+}
+
+function cargarDeclaracionDesdeTXT(e) {
+  const archivo = e.target.files && e.target.files[0];
+  if (!archivo) return;
+
+  const lector = new FileReader();
+  lector.onload = (ev) => {
+    const contenido = String(ev.target.result || '').trim();
+    const txtDecl = document.getElementById('est-declaracion-txt');
+    if (txtDecl && contenido) {
+      txtDecl.value = contenido;
+      localStorage.setItem('pdf_declaracion_compromiso', contenido);
+      alert('Declaración de compromiso cargada correctamente desde el archivo .txt.');
+    }
+  };
+  lector.readAsText(archivo, 'UTF-8');
+  e.target.value = '';
 }
 
 // ==========================================
@@ -381,7 +428,6 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
     timeStyle: 'short'
   });
 
-  // Encabezado institucional blanco con borde morado y ambos logos
   doc.setFillColor(255, 255, 255);
   doc.rect(0, 0, anchoPagina, 24, 'F');
   doc.setFillColor(59, 7, 100);
@@ -452,6 +498,7 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
 document.addEventListener('DOMContentLoaded', () => {
   asegurarViewportMovil();
   poblarCatalogosIniciales();
+  inicializarTextosCedulaPDF();
   configurarEventosFormularios();
   configurarListenerCamaraINE();
   actualizarVistaPreviaLogos();
@@ -491,6 +538,7 @@ function poblarCatalogosIniciales() {
 
   renderizarEditorConfigZona();
   renderizarChipsSeccionesEstructura();
+  actualizarEnlaceSuperiorEstructura();
 }
 
 // ==========================================
@@ -543,6 +591,8 @@ function navegarA(idSeccion, titulo) {
       alCambiarZonaConfig();
       renderizarChipsSeccionesEstructura();
       actualizarBotonConfigEnEstructura();
+      actualizarEnlaceSuperiorEstructura();
+      actualizarPreviewFolioEstructura();
     });
   }
   if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
@@ -646,10 +696,12 @@ function limpiarCamposINEPorDestino(destino) {
       if (el) el.value = '';
     });
   } else if (destino === 'estructura') {
-    ['est-nombres', 'est-apellidos', 'est-localidad'].forEach(id => {
+    ['est-apellido-paterno', 'est-apellido-materno', 'est-nombres', 'est-fecha-nacimiento', 'est-localidad', 'est-cp', 'est-seccion-principal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
+    const mun = document.getElementById('est-municipio');
+    if (mun) mun.value = 'CUNDUACAN';
   }
 }
 
@@ -681,7 +733,22 @@ function configurarListenerCamaraINE() {
         return;
       }
 
-      const { nombres, apellidos, curp, clave_elector, seccion, vigencia, localidad, es_seccion_cunduacan } = data.datos;
+      const {
+        nombres,
+        apellido_paterno,
+        apellido_materno,
+        apellidos,
+        fecha_nacimiento,
+        curp,
+        clave_elector,
+        seccion,
+        vigencia,
+        localidad,
+        municipio,
+        codigo_postal,
+        es_seccion_cunduacan
+      } = data.datos;
+
       const nombreCompleto = `${apellidos || ''} ${nombres || ''}`.trim();
 
       if (destino === 'simpatizante') {
@@ -697,12 +764,26 @@ function configurarListenerCamaraINE() {
         asignarValor('prom-seccion', seccion, true);
         asignarValor('prom-localidad', localidad, true);
       } else if (destino === 'estructura') {
+        let pat = apellido_paterno || '';
+        let mat = apellido_materno || '';
+        if (!pat && apellidos) {
+          const partes = apellidos.split(/\s+/);
+          pat = partes[0] || '';
+          mat = partes.slice(1).join(' ');
+        }
+        asignarValor('est-apellido-paterno', pat);
+        asignarValor('est-apellido-materno', mat);
         asignarValor('est-nombres', nombres);
-        asignarValor('est-apellidos', apellidos);
+        asignarValor('est-fecha-nacimiento', fecha_nacimiento);
         asignarValor('est-localidad', localidad);
+        asignarValor('est-municipio', municipio || 'CUNDUACAN');
+        asignarValor('est-cp', codigo_postal);
+        asignarValor('est-seccion-principal', seccion);
+
         if (seccion && SECCIONES_CUNDUACAN.includes(seccion)) {
           seccionesSeleccionadasEst.add(seccion);
           renderizarChipsSeccionesEstructura();
+          autocompletarZonaYRutaDesdeSeccion(seccion);
         }
       }
 
@@ -2030,7 +2111,7 @@ async function importarExcelPromotores(e) {
 }
 
 // ==========================================
-// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS + PDF FORMATO RELLENABLE
+// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS
 // ==========================================
 async function cargarZonasConfig() {
   const res = await fetch('/api/zonas-config');
@@ -2206,7 +2287,7 @@ function renderizarTablaZonasConfig() {
     tbody.innerHTML = `
       <tr>
         <td colspan="4" style="text-align:center; color:#6b7280; padding:14px;">
-          Aún no hay zonas armadas. Selecciona una Zona arriba, agrega sus Rutas con sus Secciones y guarda para descargar el formato PDF rellenable.
+          Aún no hay zonas armadas. Selecciona una Zona arriba, agrega sus Rutas con sus Secciones y guarda.
         </td>
       </tr>
     `;
@@ -2266,7 +2347,7 @@ async function guardarConfigZona(e) {
   const data = await res.json();
   if (res.ok) {
     await cargarZonasConfig();
-    alert(`Zona ${zona} guardada correctamente con ${detalle_rutas.length} ruta(s). Ya puedes descargar su formato PDF rellenable.`);
+    alert(`Zona ${zona} guardada correctamente con ${detalle_rutas.length} ruta(s).`);
   } else {
     alert(data.error || 'No se pudo guardar la configuración de la zona.');
   }
@@ -2296,7 +2377,7 @@ async function eliminarConfigZona(zonaNum) {
 }
 
 // ==========================================
-// GENERADOR DE PDF RELLENABLE POR ZONA -> RUTA -> JEFE DE SECCIÓN (CON AMBOS LOGOS)
+// GENERADOR DE PDF RELLENABLE POR ZONA (PLANTILLA EN BLANCO)
 // ==========================================
 function descargarPDFFormatoZonaActual() {
   const zonaNum = Number(document.getElementById('cfg-zona')?.value || 1);
@@ -2352,44 +2433,24 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
 
   function dibujarEncabezadoZona(y, zonaNum, esContinuacion = false) {
     const altoBanner = 18;
-
-    // Marco institucional blanco con borde morado para que ambos logos resalten con claridad
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(107, 33, 168);
     doc.setLineWidth(0.45);
     doc.roundedRect(margenX, y, anchoUtil, altoBanner, 2, 2, 'FD');
 
-    // Franja inferior decorativa morada
     doc.setFillColor(59, 7, 100);
     doc.rect(margenX, y + altoBanner - 1.5, anchoUtil, 1.5, 'F');
 
-    // Logo Movimiento (Izquierda)
     const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 13);
     if (dimMov) {
-      doc.addImage(
-        logos.movimiento.dataUrl,
-        'PNG',
-        margenX + 3,
-        y + (altoBanner - 1.5 - dimMov.alto) / 2,
-        dimMov.ancho,
-        dimMov.alto
-      );
+      doc.addImage(logos.movimiento.dataUrl, 'PNG', margenX + 3, y + (altoBanner - 1.5 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
     }
 
-    // Logo Partido (Derecha)
     const dimPar = calcularDimensionesLogo(logos.partido, 36, 13);
     if (dimPar) {
-      doc.addImage(
-        logos.partido.dataUrl,
-        'PNG',
-        margenX + anchoUtil - 3 - dimPar.ancho,
-        y + (altoBanner - 1.5 - dimPar.alto) / 2,
-        dimPar.ancho,
-        dimPar.alto
-      );
+      doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 3 - dimPar.ancho, y + (altoBanner - 1.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
     }
 
-    // Título Zona centrado
     doc.setTextColor(59, 7, 100);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
@@ -2469,10 +2530,8 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
       new Set(zonaObj.detalle_rutas.flatMap(r => r.secciones))
     ).sort();
 
-    // 1. Título de la Zona con Logos
     y = dibujarEncabezadoZona(y, zonaObj.zona, false);
 
-    // 2. Formulario del Coordinador de Zona
     const resumenZonaTxt = `Rutas: ${zonaObj.detalle_rutas.map(r => r.ruta).join(', ')}  |  Secciones (${todasSeccionesZona.length}): ${todasSeccionesZona.join(', ')}`;
     y = dibujarBloqueFormulario(
       y,
@@ -2481,7 +2540,6 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
       [107, 33, 168]
     );
 
-    // 3. Por cada Ruta de la Zona: Formulario Coordinador de Ruta + debajo cada Jefe de Sección
     zonaObj.detalle_rutas.forEach(rutaObj => {
       if (y + 44 > limiteInferior) {
         doc.addPage();
@@ -2546,8 +2604,93 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
 }
 
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL (REGISTRO DE INTEGRANTES)
+// 4B. ESTRUCTURA PRINCIPAL, JERARQUÍA Y CÉDULA PDF DE ACTIVISMO
 // ==========================================
+function autocompletarZonaYRutaDesdeSeccion(sec) {
+  const secNorm = String(sec || '').trim().padStart(4, '0');
+  if (!secNorm) return;
+
+  for (const cfg of cacheZonasConfig) {
+    const detalle = parsearDetalleRutas(cfg);
+    for (const item of detalle) {
+      if (item.secciones.includes(secNorm)) {
+        const selZona = document.getElementById('est-zona');
+        const selRuta = document.getElementById('est-ruta');
+        if (selZona) selZona.value = String(cfg.zona);
+        if (selRuta) selRuta.value = String(item.ruta);
+        actualizarBotonConfigEnEstructura();
+        actualizarEnlaceSuperiorEstructura();
+        return;
+      }
+    }
+  }
+}
+
+function alCambiarSeccionPrincipalEst() {
+  const sec = String(document.getElementById('est-seccion-principal')?.value || '').trim();
+  if (sec.length === 4 && SECCIONES_CUNDUACAN.includes(sec)) {
+    seccionesSeleccionadasEst.add(sec);
+    renderizarChipsSeccionesEstructura();
+    autocompletarZonaYRutaDesdeSeccion(sec);
+  }
+}
+
+function obtenerSuperiorJerarquicoRegistro(reg) {
+  const rol = reg.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : reg.rol;
+  const zonaNum = Number(reg.zona);
+  const rutaNum = reg.ruta ? Number(reg.ruta) : null;
+
+  if (rol === 'Coordinador de Zona') {
+    return {
+      cargo: 'Coordinación General Municipal',
+      nombre: 'COORDINACIÓN MUNICIPAL PROYECTO CHELO CANO'
+    };
+  }
+
+  if (rol === 'Coordinador de Ruta') {
+    const coordZona = cacheEstructura.find(
+      e => e.rol === 'Coordinador de Zona' && Number(e.zona) === zonaNum
+    );
+    return {
+      cargo: `Coordinador de Zona ${zonaNum}`,
+      nombre: coordZona ? `${coordZona.nombres} ${coordZona.apellidos}`.trim() : 'PENDIENTE DE ASIGNAR EN ZONA'
+    };
+  }
+
+  // Jefe de Sección -> reporta al Coordinador de Ruta
+  const coordRuta = cacheEstructura.find(
+    e => e.rol === 'Coordinador de Ruta' && Number(e.zona) === zonaNum && Number(e.ruta) === rutaNum
+  );
+  return {
+    cargo: rutaNum ? `Coordinador de Ruta ${rutaNum}` : 'Coordinador de Ruta',
+    nombre: coordRuta ? `${coordRuta.nombres} ${coordRuta.apellidos}`.trim() : 'PENDIENTE DE ASIGNAR EN RUTA'
+  };
+}
+
+function actualizarEnlaceSuperiorEstructura() {
+  const span = document.getElementById('texto-enlace-superior');
+  if (!span) return;
+
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const zona = document.getElementById('est-zona')?.value || 1;
+  const ruta = document.getElementById('est-ruta')?.value || '';
+
+  const sup = obtenerSuperiorJerarquicoRegistro({ rol, zona, ruta });
+  span.textContent = `${sup.nombre} (${sup.cargo})`;
+}
+
+function actualizarPreviewFolioEstructura() {
+  const badge = document.getElementById('preview-folio-estructura');
+  if (!badge) return;
+  const editId = document.getElementById('est-id')?.value;
+  if (editId) {
+    badge.textContent = `Folio: EST-2027-${String(editId).padStart(4, '0')}`;
+    return;
+  }
+  const maxId = cacheEstructura.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
+  badge.textContent = `Folio: EST-2027-${String(maxId + 1).padStart(4, '0')}`;
+}
+
 function alCambiarRolEstructura() {
   const rol = document.getElementById('est-rol').value;
   const grupoRuta = document.getElementById('grupo-est-ruta');
@@ -2561,10 +2704,12 @@ function alCambiarRolEstructura() {
   }
   actualizarBotonConfigEnEstructura();
   renderizarChipsSeccionesEstructura();
+  actualizarEnlaceSuperiorEstructura();
 }
 
 function alCambiarZonaORutaEstructura() {
   actualizarBotonConfigEnEstructura();
+  actualizarEnlaceSuperiorEstructura();
 }
 
 function actualizarBotonConfigEnEstructura() {
@@ -2620,6 +2765,11 @@ function aplicarConfigZonaAFormulario() {
     }
   }
 
+  const secPrincipal = document.getElementById('est-seccion-principal');
+  if (secPrincipal && !secPrincipal.value && seccionesSeleccionadasEst.size > 0) {
+    secPrincipal.value = Array.from(seccionesSeleccionadasEst).sort()[0];
+  }
+
   renderizarChipsSeccionesEstructura();
 }
 
@@ -2661,6 +2811,10 @@ function toggleChipSeccion(sec) {
     seccionesSeleccionadasEst.delete(sec);
   } else {
     seccionesSeleccionadasEst.add(sec);
+    const secPrincipal = document.getElementById('est-seccion-principal');
+    if (secPrincipal && !secPrincipal.value) {
+      secPrincipal.value = sec;
+    }
   }
   renderizarChipsSeccionesEstructura();
 }
@@ -2671,6 +2825,8 @@ async function cargarEstructura() {
     cacheEstructura = await res.json();
     renderizarEstructura();
     renderizarChipsSeccionesEstructura();
+    actualizarEnlaceSuperiorEstructura();
+    actualizarPreviewFolioEstructura();
   }
 }
 
@@ -2688,7 +2844,8 @@ function obtenerEstructuraFiltrada() {
         return false;
       }
     }
-    if (fBusq && !`${e.nombres} ${e.apellidos} ${e.correo || ''} ${e.seccion} ${e.localidad}`.toUpperCase().includes(fBusq)) return false;
+    const folio = e.folio || `EST-2027-${String(e.id).padStart(4, '0')}`;
+    if (fBusq && !`${folio} ${e.nombres} ${e.apellidos} ${e.correo || ''} ${e.seccion} ${e.localidad}`.toUpperCase().includes(fBusq)) return false;
     return true;
   });
 }
@@ -2721,34 +2878,41 @@ function renderizarEstructura() {
   const fBusq = (document.getElementById('filtro-est-busqueda')?.value || '').trim().toUpperCase();
   const meta = paginarLista('estructura', filtrados, `${fZona}|${fRol}|${fBusq}`);
 
-  tbody.innerHTML = meta.itemsPagina.map(e => `
-    <tr>
-      <td><strong>Zona ${e.zona}</strong></td>
-      <td>${e.ruta ? 'Ruta ' + e.ruta : '-'}</td>
-      <td><span class="badge badge-morado">${e.rol}</span></td>
-      <td>${e.seccion}</td>
-      <td><strong>${e.nombres} ${e.apellidos}</strong></td>
-      <td>${e.telefono || ''}</td>
-      <td>${e.correo || '-'}</td>
-      <td>${e.localidad || ''}</td>
-      <td class="no-print">
-        <button type="button" class="btn btn-sm btn-editar" onclick="editarEstructura(${e.id})">Editar</button>
-        <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarEstructura(${e.id})">Eliminar</button>
-      </td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = meta.itemsPagina.map(e => {
+    const folio = e.folio || `EST-2027-${String(e.id).padStart(4, '0')}`;
+    const sup = obtenerSuperiorJerarquicoRegistro(e);
+    return `
+      <tr>
+        <td><strong>${folio}</strong></td>
+        <td><strong>Zona ${e.zona}</strong><br><small style="color:#6b7280;">${e.ruta ? 'Ruta ' + e.ruta : 'Todas las rutas'}</small></td>
+        <td><span class="badge badge-morado">${e.rol}</span></td>
+        <td>${e.seccion}</td>
+        <td><strong>${e.nombres} ${e.apellidos}</strong></td>
+        <td>${e.telefono || '-'}<br><small style="color:#6b7280;">${e.localidad || ''}</small></td>
+        <td>${sup.nombre}<br><small style="color:#6b7280;">${sup.cargo}</small></td>
+        <td class="no-print">
+          <button type="button" class="btn btn-sm btn-verde" onclick="descargarCedulaPDFPorId(${e.id})" title="Descargar Cédula PDF">📄 Cédula</button>
+          <button type="button" class="btn btn-sm btn-editar" onclick="editarEstructura(${e.id})">Editar</button>
+          <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarEstructura(${e.id})">Eliminar</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
 
   renderizarPaginacion('estructura', tbody, meta);
 }
 
-async function guardarEstructura(e) {
-  e.preventDefault();
+async function enviarRegistroEstructura() {
   const id = document.getElementById('est-id').value;
-  const secciones = Array.from(seccionesSeleccionadasEst).sort();
+  const secPrincipal = String(document.getElementById('est-seccion-principal').value || '').trim().padStart(4, '0');
+  if (secPrincipal && SECCIONES_CUNDUACAN.includes(secPrincipal)) {
+    seccionesSeleccionadasEst.add(secPrincipal);
+  }
 
+  const secciones = Array.from(seccionesSeleccionadasEst).sort();
   if (secciones.length === 0) {
-    alert('Selecciona al menos una sección electoral.');
-    return;
+    alert('Selecciona o escribe al menos una sección electoral.');
+    return null;
   }
 
   const payload = {
@@ -2756,11 +2920,15 @@ async function guardarEstructura(e) {
     zona: document.getElementById('est-zona').value,
     ruta: document.getElementById('est-ruta').value || null,
     secciones,
+    apellido_paterno: document.getElementById('est-apellido-paterno').value,
+    apellido_materno: document.getElementById('est-apellido-materno').value,
     nombres: document.getElementById('est-nombres').value,
-    apellidos: document.getElementById('est-apellidos').value,
+    fecha_nacimiento: document.getElementById('est-fecha-nacimiento').value,
     telefono: document.getElementById('est-telefono').value,
     correo: document.getElementById('est-correo').value,
-    localidad: document.getElementById('est-localidad').value
+    localidad: document.getElementById('est-localidad').value,
+    municipio: document.getElementById('est-municipio').value,
+    codigo_postal: document.getElementById('est-cp').value
   };
 
   const url = id ? `/api/estructura/${id}/editar` : '/api/estructura';
@@ -2773,13 +2941,266 @@ async function guardarEstructura(e) {
   });
 
   const data = await res.json();
-  if (res.ok) {
-    resetFormEstructura();
-    await cargarEstructura();
-    renderizarAvances();
-  } else {
+  if (!res.ok) {
     alert(data.error || 'No se pudo guardar el registro.');
+    return null;
   }
+
+  resetFormEstructura();
+  await cargarEstructura();
+  renderizarAvances();
+  return data.registro;
+}
+
+async function guardarEstructura(e) {
+  e.preventDefault();
+  await enviarRegistroEstructura();
+}
+
+async function guardarYDescargarCedulaPDF() {
+  const form = document.getElementById('form-estructura');
+  if (!form.checkValidity()) {
+    form.reportValidity();
+    return;
+  }
+  const registro = await enviarRegistroEstructura();
+  if (registro) {
+    await generarCedulaActivismoPDF(registro);
+  }
+}
+
+function descargarCedulaPDFPorId(id) {
+  const reg = cacheEstructura.find(item => Number(item.id) === Number(id));
+  if (reg) {
+    generarCedulaActivismoPDF(reg);
+  }
+}
+
+// ==========================================
+// GENERADOR DE CÉDULA PDF DE ACTIVISMO Y MOVILIZACIÓN
+// ==========================================
+async function generarCedulaActivismoPDF(reg) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
+    return;
+  }
+
+  const logos = await obtenerLogosPDF();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+  const anchoPagina = doc.internal.pageSize.getWidth();
+  const altoPagina = doc.internal.pageSize.getHeight();
+  const margenX = 15;
+  const anchoUtil = anchoPagina - margenX * 2;
+
+  const folio = reg.folio || `EST-2027-${String(reg.id).padStart(4, '0')}`;
+  const fechaTexto = reg.creado_en
+    ? new Date(reg.creado_en).toLocaleDateString('es-MX', { year: 'numeric', month: '2-digit', day: '2-digit' })
+    : new Date().toLocaleDateString('es-MX', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
+  const superior = obtenerSuperiorJerarquicoRegistro(reg);
+  const nombreCompleto = `${reg.nombres || ''} ${reg.apellido_paterno || ''} ${reg.apellido_materno || ''}`.trim()
+    || `${reg.nombres || ''} ${reg.apellidos || ''}`.trim();
+
+  // 1. ENCABEZADO CON LOGO DEL PROYECTO Y LOGO DEL PARTIDO
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(107, 33, 168);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(margenX, 10, anchoUtil, 24, 2, 2, 'FD');
+
+  const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 18);
+  if (dimMov) {
+    doc.addImage(logos.movimiento.dataUrl, 'PNG', margenX + 4, 10 + (24 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
+  }
+
+  const dimPar = calcularDimensionesLogo(logos.partido, 36, 18);
+  if (dimPar) {
+    doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 4 - dimPar.ancho, 10 + (24 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+  }
+
+  doc.setTextColor(59, 7, 100);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text('CÉDULA DE ACTIVISMO Y MOVILIZACIÓN', anchoPagina / 2, 18, { align: 'center' });
+
+  doc.setTextColor(107, 33, 168);
+  doc.setFontSize(9.5);
+  doc.text('PROYECTO CHELO CANO · CUNDUACÁN, TABASCO', anchoPagina / 2, 24, { align: 'center' });
+
+  doc.setTextColor(75, 85, 99);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.text('ESTRUCTURA TERRITORIAL PRINCIPAL', anchoPagina / 2, 29.5, { align: 'center' });
+
+  // 2. ESPACIO PARA FECHA Y FOLIO
+  let y = 37;
+  doc.setFillColor(243, 232, 255);
+  doc.setDrawColor(192, 132, 252);
+  doc.rect(margenX, y, anchoUtil, 9, 'FD');
+  doc.setTextColor(59, 7, 100);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(`FOLIO: ${folio}`, margenX + 4, y + 6);
+  doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 6, { align: 'right' });
+
+  // 3. I. DATOS PERSONALES
+  y += 12;
+  doc.setFillColor(59, 7, 100);
+  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('I. DATOS PERSONALES', margenX + 3, y + 4.5);
+
+  y += 6.5;
+  doc.setDrawColor(180, 180, 190);
+  doc.setTextColor(31, 41, 55);
+  const tercio = anchoUtil / 3;
+
+  doc.rect(margenX, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
+  doc.text('APELLIDO PATERNO:', margenX + 2, y + 3.2);
+  doc.text('APELLIDO MATERNO:', margenX + tercio + 2, y + 3.2);
+  doc.text('NOMBRE(S):', margenX + tercio * 2 + 2, y + 3.2);
+
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
+  doc.text(reg.apellido_paterno || '-', margenX + 2, y + 8);
+  doc.text(reg.apellido_materno || '-', margenX + tercio + 2, y + 8);
+  doc.text(reg.nombres || '-', margenX + tercio * 2 + 2, y + 8);
+
+  y += 10;
+  const mitad = anchoUtil / 2;
+  doc.rect(margenX, y, mitad, 10, 'S');
+  doc.rect(margenX + mitad, y, mitad, 10, 'S');
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
+  doc.text('FECHA DE NACIMIENTO:', margenX + 2, y + 3.2);
+  doc.text('TELÉFONO:', margenX + mitad + 2, y + 3.2);
+
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
+  doc.text(reg.fecha_nacimiento || '-', margenX + 2, y + 8);
+  doc.text(reg.telefono || '-', margenX + mitad + 2, y + 8);
+
+  // 4. II. DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN EN ESTRUCTURA
+  y += 13;
+  doc.setFillColor(107, 33, 168);
+  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('II. DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN TERRITORIAL', margenX + 3, y + 4.5);
+
+  y += 6.5;
+  doc.setTextColor(31, 41, 55);
+  doc.rect(margenX, y, anchoUtil, 11, 'S');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
+  doc.text('DOMICILIO INE:', margenX + 2, y + 3.2);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+  const domLineas = doc.splitTextToSize(reg.localidad || '-', anchoUtil - 4);
+  doc.text(domLineas[0] || '-', margenX + 2, y + 8.2);
+
+  y += 11;
+  doc.rect(margenX, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
+  doc.text('MUNICIPIO:', margenX + 2, y + 3.2);
+  doc.text('CÓDIGO POSTAL:', margenX + tercio + 2, y + 3.2);
+  doc.text('SECCIÓN(ES) ELECTORAL(ES):', margenX + tercio * 2 + 2, y + 3.2);
+
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
+  doc.text(reg.municipio || 'CUNDUACAN', margenX + 2, y + 8);
+  doc.text(reg.codigo_postal || '-', margenX + tercio + 2, y + 8);
+  doc.text(String(reg.seccion || '-'), margenX + tercio * 2 + 2, y + 8);
+
+  y += 10;
+  doc.rect(margenX, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio, y, tercio, 10, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
+  doc.text('ROL EN LA ESTRUCTURA:', margenX + 2, y + 3.2);
+  doc.text('ZONA ASIGNADA:', margenX + tercio + 2, y + 3.2);
+  doc.text('RUTA ASIGNADA:', margenX + tercio * 2 + 2, y + 3.2);
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.8);
+  doc.setTextColor(59, 7, 100);
+  doc.text(String(reg.rol || '').toUpperCase(), margenX + 2, y + 8);
+  doc.text(`ZONA ${reg.zona}`, margenX + tercio + 2, y + 8);
+  doc.text(reg.ruta ? `RUTA ${reg.ruta}` : 'TODAS LAS RUTAS DE ZONA', margenX + tercio * 2 + 2, y + 8);
+
+  // 5. III. DECLARACIÓN DE COMPROMISO (DESDE TEXTAREA O ARCHIVO .TXT)
+  y += 13;
+  doc.setFillColor(59, 7, 100);
+  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('III. DECLARACIÓN DE COMPROMISO', margenX + 3, y + 4.5);
+
+  y += 10.5;
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+
+  const textoDeclaracion = (document.getElementById('est-declaracion-txt')?.value || DECLARACION_COMPROMISO_DEFAULT).trim();
+  const parrafos = textoDeclaracion.split('\n');
+  parrafos.forEach(p => {
+    const limpio = p.trim();
+    if (!limpio) {
+      y += 2;
+      return;
+    }
+    const lineas = doc.splitTextToSize(limpio, anchoUtil);
+    doc.text(lineas, margenX, y);
+    y += lineas.length * 4.1 + 1.5;
+  });
+
+  // 6. IV. NOMBRES Y FIRMAS (INTEGRANTE Y ENLACE SUPERIOR JERÁRQUICO)
+  const firmaY = altoPagina - 46;
+  const anchoColFirma = (anchoUtil - 18) / 2;
+
+  doc.setDrawColor(59, 7, 100);
+  doc.setLineWidth(0.35);
+
+  // Firma izquierda: Integrante
+  doc.line(margenX, firmaY, margenX + anchoColFirma, firmaY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.3);
+  doc.setTextColor(31, 41, 55);
+  doc.text(nombreCompleto, margenX + anchoColFirma / 2, firmaY + 4.2, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.text(`NOMBRE Y FIRMA · ${String(reg.rol || '').toUpperCase()}`, margenX + anchoColFirma / 2, firmaY + 8, { align: 'center' });
+
+  // Firma derecha: Enlace Superior Jerárquico
+  const col2X = margenX + anchoColFirma + 18;
+  doc.line(col2X, firmaY, col2X + anchoColFirma, firmaY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.3);
+  doc.text(superior.nombre.toUpperCase(), col2X + anchoColFirma / 2, firmaY + 4.2, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.text(`ENLACE SUPERIOR: ${superior.cargo.toUpperCase()}`, col2X + anchoColFirma / 2, firmaY + 8, { align: 'center' });
+
+  // 7. PIE DE PÁGINA: AVISO DE PRIVACIDAD
+  const footerY = altoPagina - 24;
+  doc.setDrawColor(209, 213, 219);
+  doc.setLineWidth(0.25);
+  doc.line(margenX, footerY - 3, margenX + anchoUtil, footerY - 3);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.8);
+  doc.setTextColor(107, 114, 128);
+  const textoAviso = (document.getElementById('est-aviso-privacidad')?.value || AVISO_PRIVACIDAD_DEFAULT).trim();
+  const lineasAviso = doc.splitTextToSize(textoAviso, anchoUtil);
+  doc.text(lineasAviso, margenX, footerY);
+
+  doc.save(`Cedula_Activismo_${folio}_${reg.apellido_paterno || 'EST'}.pdf`);
 }
 
 function editarEstructura(id) {
@@ -2792,15 +3213,30 @@ function editarEstructura(id) {
   document.getElementById('est-zona').value = e.zona;
   if (e.ruta) document.getElementById('est-ruta').value = e.ruta;
   actualizarBotonConfigEnEstructura();
-  document.getElementById('est-nombres').value = e.nombres;
-  document.getElementById('est-apellidos').value = e.apellidos;
+  actualizarEnlaceSuperiorEstructura();
+  actualizarPreviewFolioEstructura();
+
+  let pat = e.apellido_paterno || '';
+  let mat = e.apellido_materno || '';
+  if (!pat && e.apellidos) {
+    const partes = String(e.apellidos).split(/\s+/);
+    pat = partes[0] || '';
+    mat = partes.slice(1).join(' ');
+  }
+
+  document.getElementById('est-apellido-paterno').value = pat;
+  document.getElementById('est-apellido-materno').value = mat;
+  document.getElementById('est-nombres').value = e.nombres || '';
+  document.getElementById('est-fecha-nacimiento').value = e.fecha_nacimiento || '';
   document.getElementById('est-telefono').value = e.telefono || '';
   document.getElementById('est-correo').value = e.correo || '';
   document.getElementById('est-localidad').value = e.localidad || '';
+  document.getElementById('est-municipio').value = e.municipio || 'CUNDUACAN';
+  document.getElementById('est-cp').value = e.codigo_postal || '';
 
-  seccionesSeleccionadasEst = new Set(
-    String(e.seccion || '').split(',').map(s => s.trim()).filter(Boolean)
-  );
+  const secsArr = String(e.seccion || '').split(',').map(s => s.trim()).filter(Boolean);
+  document.getElementById('est-seccion-principal').value = secsArr[0] || '';
+  seccionesSeleccionadasEst = new Set(secsArr);
   renderizarChipsSeccionesEstructura();
 
   document.getElementById('titulo-form-est').textContent = 'Editar Integrante de Estructura';
@@ -2811,9 +3247,12 @@ function editarEstructura(id) {
 function resetFormEstructura() {
   document.getElementById('form-estructura').reset();
   document.getElementById('est-id').value = '';
+  document.getElementById('est-municipio').value = 'CUNDUACAN';
   seccionesSeleccionadasEst.clear();
   alCambiarRolEstructura();
   actualizarBotonConfigEnEstructura();
+  actualizarEnlaceSuperiorEstructura();
+  actualizarPreviewFolioEstructura();
   document.getElementById('titulo-form-est').textContent = 'Registrar Integrante en Estructura Principal';
   document.getElementById('btn-cancelar-est').classList.add('oculto');
   document.getElementById('estado-ine-estructura').classList.add('oculto');
@@ -2841,11 +3280,16 @@ async function importarExcelEstructura(e) {
     ruta: f.Ruta || f.ruta || f.RUTA || null,
     rol: f.Cargo || f.cargo || f.CARGO || f.Rol || f.rol || 'Jefe de Sección',
     secciones: f.Secciones || f.secciones || f.SECCIONES || f.Seccion || f.seccion || '',
+    apellido_paterno: f.Apellido_Paterno || f.apellido_paterno || '',
+    apellido_materno: f.Apellido_Materno || f.apellido_materno || '',
     nombres: f.Nombres || f.nombres || f.NOMBRES || '',
     apellidos: f.Apellidos || f.apellidos || f.APELLIDOS || '',
+    fecha_nacimiento: f.Fecha_Nacimiento || f.fecha_nacimiento || '',
     telefono: f.Telefono || f.telefono || f.TELEFONO || '',
     correo: f.Correo || f.correo || f.CORREO || f.Email || f.email || '',
-    localidad: f.Localidad || f.localidad || f.LOCALIDAD || ''
+    localidad: f.Localidad || f.localidad || f.LOCALIDAD || f.Domicilio || '',
+    municipio: f.Municipio || f.municipio || 'CUNDUACAN',
+    codigo_postal: f.CP || f.Codigo_Postal || f.codigo_postal || ''
   }));
 
   const res = await fetch('/api/estructura/importar', {
@@ -2861,20 +3305,24 @@ async function importarExcelEstructura(e) {
 }
 
 function exportarPDFEstructura() {
-  const filas = obtenerEstructuraFiltrada().map(e => [
-    `Zona ${e.zona}`,
-    e.ruta ? `Ruta ${e.ruta}` : '-',
-    e.rol,
-    e.seccion,
-    `${e.nombres} ${e.apellidos}`,
-    e.telefono || '-',
-    e.correo || '-',
-    e.localidad || '-'
-  ]);
+  const filas = obtenerEstructuraFiltrada().map(e => {
+    const folio = e.folio || `EST-2027-${String(e.id).padStart(4, '0')}`;
+    const sup = obtenerSuperiorJerarquicoRegistro(e);
+    return [
+      folio,
+      `Zona ${e.zona}${e.ruta ? ' / R-' + e.ruta : ''}`,
+      e.rol,
+      e.seccion,
+      `${e.nombres} ${e.apellidos}`,
+      e.telefono || '-',
+      `${e.localidad || '-'} (${e.municipio || 'CUNDUACAN'} CP ${e.codigo_postal || '-'})`,
+      sup.nombre
+    ];
+  });
   generarPDFTabla({
     titulo: 'Estructura Territorial Principal',
     subtitulo: '20 Zonas · 37 Rutas · 60 Secciones',
-    columnas: ['Zona', 'Ruta', 'Cargo', 'Secciones', 'Nombre Completo', 'Teléfono', 'Correo', 'Localidad'],
+    columnas: ['Folio', 'Zona / Ruta', 'Cargo', 'Secciones', 'Nombre Completo', 'Teléfono', 'Domicilio INE', 'Enlace Superior'],
     filas,
     nombreArchivo: 'Estructura_Principal_Cunduacan_2027.pdf'
   });

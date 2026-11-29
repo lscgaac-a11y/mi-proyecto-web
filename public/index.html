@@ -472,7 +472,7 @@
           </div>
         </div>
 
-        <!-- ARMAR ZONAS Y RUTAS + LOGOS Y DESCARGA DE FORMATO PDF RELLENABLE -->
+        <!-- ARMAR ZONAS Y RUTAS + LOGOS Y TEXTOS PARA CÉDULA PDF -->
         <div class="card">
           <div class="card-header-flex">
             <h3>🗺️ Armar Zonas y Rutas (Asignar Secciones por Ruta)</h3>
@@ -487,7 +487,7 @@
             <div class="logo-item-box">
               <img id="preview-logo-movimiento" class="logo-mini-preview oculto" alt="Logo Movimiento" />
               <div class="logo-item-info">
-                <strong>Logo del Movimiento (Izquierda PDF)</strong>
+                <strong>Logo del Proyecto / Movimiento (Izquierda PDF)</strong>
                 <span id="estado-logo-movimiento">Sin cargar (o usa public/logo-movimiento.png)</span>
               </div>
               <label class="btn btn-sm btn-editar" style="cursor:pointer;">
@@ -564,15 +564,73 @@
         <!-- REGISTRO DE INTEGRANTES EN ESTRUCTURA PRINCIPAL -->
         <div class="card">
           <div class="card-header-flex">
-            <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
+            <div>
+              <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
+              <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: EST-2027-0001</span>
+            </div>
             <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('estructura')">📷 Escanear INE</button>
           </div>
           <div id="estado-ine-estructura" class="alerta-ine oculto"></div>
 
           <form id="form-estructura" class="form-grid">
             <input type="hidden" id="est-id" />
+
+            <!-- 1. DATOS PERSONALES -->
+            <div class="campo campo-completo">
+              <strong style="color:var(--morado-oscuro); font-size:0.9rem;">1. Datos Personales</strong>
+            </div>
             <div class="campo">
-              <label for="est-rol">Cargo en Estructura *</label>
+              <label for="est-apellido-paterno">Apellido Paterno *</label>
+              <input type="text" id="est-apellido-paterno" required placeholder="EJ. MENDEZ" />
+            </div>
+            <div class="campo">
+              <label for="est-apellido-materno">Apellido Materno *</label>
+              <input type="text" id="est-apellido-materno" required placeholder="EJ. LOPEZ" />
+            </div>
+            <div class="campo">
+              <label for="est-nombres">Nombre(s) *</label>
+              <input type="text" id="est-nombres" required placeholder="EJ. CARLOS ALBERTO" />
+            </div>
+            <div class="campo">
+              <label for="est-fecha-nacimiento">Fecha de Nacimiento *</label>
+              <input type="date" id="est-fecha-nacimiento" required />
+            </div>
+            <div class="campo">
+              <label for="est-telefono">Teléfono *</label>
+              <input type="tel" id="est-telefono" maxlength="10" required placeholder="10 dígitos" />
+            </div>
+            <div class="campo">
+              <label for="est-correo">Correo Electrónico (Opcional)</label>
+              <input type="email" id="est-correo" placeholder="ejemplo@correo.com" />
+            </div>
+
+            <!-- 2. DATOS DE UBICACIÓN Y ELECTORALES -->
+            <div class="campo campo-completo" style="margin-top:6px;">
+              <strong style="color:var(--morado-oscuro); font-size:0.9rem;">2. Datos de Ubicación y Electorales</strong>
+            </div>
+            <div class="campo campo-completo">
+              <label for="est-localidad">Domicilio INE *</label>
+              <input type="text" id="est-localidad" required placeholder="Calle, número, colonia, ranchería o poblado" />
+            </div>
+            <div class="campo">
+              <label for="est-municipio">Municipio *</label>
+              <input type="text" id="est-municipio" value="CUNDUACAN" required />
+            </div>
+            <div class="campo">
+              <label for="est-cp">Código Postal *</label>
+              <input type="text" id="est-cp" maxlength="5" pattern="[0-9]{5}" required placeholder="86690" />
+            </div>
+            <div class="campo">
+              <label for="est-seccion-principal">Sección Electoral *</label>
+              <input type="text" id="est-seccion-principal" list="lista-secciones-cunduacan" maxlength="4" required placeholder="Ej. 0615" oninput="alCambiarSeccionPrincipalEst()" />
+            </div>
+
+            <!-- 3. ROL Y VINCULACIÓN A ZONAS YA ARMADAS -->
+            <div class="campo campo-completo" style="margin-top:6px;">
+              <strong style="color:var(--morado-oscuro); font-size:0.9rem;">3. Rol y Asignación a Zonas Armadas</strong>
+            </div>
+            <div class="campo">
+              <label for="est-rol">Rol dentro de la Estructura *</label>
               <select id="est-rol" required onchange="alCambiarRolEstructura()">
                 <option value="Coordinador de Zona">Coordinador de Zona</option>
                 <option value="Coordinador de Ruta">Coordinador de Ruta</option>
@@ -580,42 +638,49 @@
               </select>
             </div>
             <div class="campo">
-              <label for="est-zona">Zona (1 a 20) *</label>
+              <label for="est-zona">Zona Asignada (1 a 20) *</label>
               <select id="est-zona" required onchange="alCambiarZonaORutaEstructura()"></select>
             </div>
             <div id="grupo-est-ruta" class="campo oculto">
-              <label for="est-ruta">Ruta (1 a 37) *</label>
+              <label for="est-ruta">Ruta Asignada (1 a 37) *</label>
               <select id="est-ruta" onchange="alCambiarZonaORutaEstructura()"></select>
             </div>
-            <div class="campo">
-              <label for="est-nombres">Nombres *</label>
-              <input type="text" id="est-nombres" required placeholder="EJ. CARLOS ALBERTO" />
+            <div class="campo campo-completo">
+              <div style="background:var(--morado-suave); border-left:4px solid var(--morado-principal); padding:10px 12px; border-radius:8px; font-size:0.88rem; color:var(--morado-oscuro);">
+                <strong>Enlace Superior Jerárquico:</strong>
+                <span id="texto-enlace-superior">Coordinación General Municipal</span>
+              </div>
             </div>
-            <div class="campo">
-              <label for="est-apellidos">Apellidos *</label>
-              <input type="text" id="est-apellidos" required placeholder="EJ. MENDEZ LOPEZ" />
-            </div>
-            <div class="campo">
-              <label for="est-telefono">Teléfono</label>
-              <input type="tel" id="est-telefono" placeholder="10 dígitos" />
-            </div>
-            <div class="campo">
-              <label for="est-correo">Correo Electrónico</label>
-              <input type="email" id="est-correo" placeholder="ejemplo@correo.com" />
-            </div>
-            <div class="campo">
-              <label for="est-localidad">Localidad / Dirección</label>
-              <input type="text" id="est-localidad" placeholder="Colonia, ranchería o poblado" />
-            </div>
+
             <div class="campo campo-completo">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                <label>Secciones Asignadas: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
-                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones configuradas</button>
+                <label>Secciones Asignadas al Cargo: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
+                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones de zona/ruta armada</button>
               </div>
               <div id="grid-secciones-estructura" class="grid-chips-secciones"></div>
             </div>
+
+            <!-- 4. TEXTO DE DECLARACIÓN DE COMPROMISO Y AVISO DE PRIVACIDAD PARA CÉDULA PDF -->
+            <div class="campo campo-completo" style="margin-top:6px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+                <strong style="color:var(--morado-oscuro); font-size:0.9rem;">4. Declaración de Compromiso y Aviso de Privacidad (Formato PDF Activismo y Movilización)</strong>
+                <label class="btn btn-sm btn-editar" style="cursor:pointer;">
+                  📄 Cargar Declaración desde .TXT
+                  <input type="file" accept=".txt,text/plain" class="oculto" onchange="cargarDeclaracionDesdeTXT(event)" />
+                </label>
+              </div>
+              <label for="est-declaracion-txt">Declaración de Compromiso (puedes pegar o cargar desde archivo .txt):</label>
+              <textarea id="est-declaracion-txt" rows="5" style="width:100%; padding:10px; border:1.5px solid #d1d5db; border-radius:8px; font-size:0.86rem; font-family:inherit;"></textarea>
+            </div>
+
+            <div class="campo campo-completo">
+              <label for="est-aviso-privacidad">Aviso de Privacidad (Pie de página del PDF):</label>
+              <textarea id="est-aviso-privacidad" rows="2" style="width:100%; padding:10px; border:1.5px solid #d1d5db; border-radius:8px; font-size:0.84rem; font-family:inherit;"></textarea>
+            </div>
+
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar en Estructura</button>
+              <button type="button" class="btn btn-verde" onclick="guardarYDescargarCedulaPDF()">📄 Guardar y Descargar Cédula PDF</button>
               <button type="button" id="btn-cancelar-est" class="btn btn-gris oculto" onclick="resetFormEstructura()">Cancelar Edición</button>
             </div>
           </form>
@@ -643,21 +708,20 @@
               <option value="Coordinador de Ruta">Coordinador de Ruta</option>
               <option value="Jefe de Sección">Jefe de Sección</option>
             </select>
-            <input type="text" id="filtro-est-busqueda" placeholder="Buscar nombre, correo, sección, localidad..." oninput="renderizarEstructura()" />
+            <input type="text" id="filtro-est-busqueda" placeholder="Buscar folio, nombre, sección, localidad..." oninput="renderizarEstructura()" />
           </div>
 
           <div class="tabla-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Zona</th>
-                  <th>Ruta</th>
+                  <th>Folio</th>
+                  <th>Zona / Ruta</th>
                   <th>Cargo</th>
-                  <th>Secciones</th>
+                  <th>Sección(es)</th>
                   <th>Nombre Completo</th>
-                  <th>Teléfono</th>
-                  <th>Correo</th>
-                  <th>Localidad</th>
+                  <th>Teléfono / Ubicación</th>
+                  <th>Enlace Superior Jerárquico</th>
                   <th class="no-print">Acciones</th>
                 </tr>
               </thead>
