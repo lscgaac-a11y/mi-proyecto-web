@@ -252,7 +252,7 @@ app.post('/api/ine/escanear', async (req, res) => {
       'codigo_postal (código postal de 5 dígitos impreso en el domicilio).';
 
     const response = await generarRapidoConReintentos(ai, {
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       contents: [
         {
           role: 'user',
