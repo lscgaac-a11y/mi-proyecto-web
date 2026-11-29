@@ -2,28 +2,27 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Estructura Territorial · Cunduacán 2027</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Cunduacán 2027 · Organización Territorial</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 </head>
 <body>
-  <!-- Input oculto para cámara / archivo INE -->
   <input type="file" id="input-foto-ine" accept="image/*" capture="environment" class="oculto" />
   <datalist id="lista-secciones-cunduacan"></datalist>
   <datalist id="lista-promotores-registrados"></datalist>
 
-  <!-- ========================================== -->
-  <!-- PANTALLA DE LOGIN                          -->
-  <!-- ========================================== -->
+  <!-- ==========================================
+       VISTA LOGIN
+       ========================================== -->
   <div id="vista-login" class="login-wrap">
     <div class="login-card">
       <div class="login-header">
-        <span class="login-badge">Cunduacán · 60 Secciones</span>
-        <h1>Estructura Territorial</h1>
-        <p>Sistema de Captura, Promoción y Pase de Lista</p>
+        <span class="login-badge">SISTEMA TERRITORIAL</span>
+        <h1>Cunduacán 2027</h1>
+        <p>Control de Estructura, Promotores y Simpatizantes</p>
       </div>
       <form id="form-login" class="login-form">
         <div class="campo">
@@ -32,34 +31,34 @@
         </div>
         <div class="campo">
           <label for="login-password">Contraseña</label>
-          <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••" />
+          <input type="password" id="login-password" required autocomplete="current-password" placeholder="Ingresa tu contraseña" />
         </div>
-        <p id="login-error" class="texto-error"></p>
+        <div id="login-error" class="texto-error"></div>
         <button type="submit" class="btn btn-morado btn-bloque">Iniciar Sesión</button>
       </form>
     </div>
   </div>
 
-  <!-- ========================================== -->
-  <!-- MODAL CAMBIO OBLIGATORIO DE CONTRASEÑA     -->
-  <!-- ========================================== -->
+  <!-- ==========================================
+       MODAL CAMBIO DE CONTRASEÑA OBLIGATORIO
+       ========================================== -->
   <div id="modal-password" class="modal-overlay oculto">
     <div class="modal-card">
-      <h3>Actualiza tu contraseña</h3>
-      <p>Por seguridad, establece una nueva contraseña personal antes de continuar.</p>
+      <h3>Cambio de Contraseña</h3>
+      <p>Por seguridad, actualiza tu contraseña inicial antes de continuar.</p>
       <form id="form-cambiar-password">
         <div class="campo">
           <label for="nuevo-password">Nueva Contraseña</label>
-          <input type="password" id="nuevo-password" required minlength="4" placeholder="Mínimo 4 caracteres" />
+          <input type="password" id="nuevo-password" required minlength="4" placeholder="Escribe tu nueva contraseña" />
         </div>
         <button type="submit" class="btn btn-morado btn-bloque">Guardar Contraseña</button>
       </form>
     </div>
   </div>
 
-  <!-- ========================================== -->
-  <!-- APLICACIÓN PRINCIPAL CON BARRA LATERAL     -->
-  <!-- ========================================== -->
+  <!-- ==========================================
+       APLICACIÓN PRINCIPAL
+       ========================================== -->
   <div id="vista-app" class="app-layout oculto">
     <div id="overlay-sidebar" class="sidebar-overlay" onclick="cerrarSidebarMovil()"></div>
 
@@ -76,13 +75,13 @@
 
       <nav id="sidebar-menu" class="sidebar-menu">
         <button type="button" class="menu-item activo" data-vista="sec-avances" onclick="navegarA('sec-avances', 'Avances y Resumen General')">
-          📊 Avances y Resumen General
+          📊 Avances Generales
         </button>
         <button type="button" class="menu-item" data-vista="sec-avance-promotores" onclick="navegarA('sec-avance-promotores', 'Avance por Promotor')">
-          📈 Avance por Promotor
+          🎯 Avance por Promotor
         </button>
         <button type="button" class="menu-item" data-vista="sec-simpatizantes" onclick="navegarA('sec-simpatizantes', 'Simpatizantes')">
-          🤝 Simpatizantes
+          👥 Simpatizantes
         </button>
         <button type="button" class="menu-item" data-vista="sec-pase-lista" onclick="navegarA('sec-pase-lista', 'Pase de Lista')">
           ✅ Pase de Lista
@@ -93,13 +92,13 @@
         <button type="button" class="menu-item" data-vista="sec-estructura" onclick="navegarA('sec-estructura', 'Estructura Principal')">
           🏛️ Estructura Principal
         </button>
-        <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios / Equipo')">
-          🔐 Usuarios / Equipo
+        <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios y Equipo')">
+          🔐 Usuarios y Equipo
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" class="btn btn-gris btn-bloque" onclick="cerrarSesion()">Cerrar Sesión</button>
+        <button type="button" class="btn btn-rojo btn-bloque" onclick="cerrarSesion()">Cerrar Sesión</button>
       </div>
     </aside>
 
@@ -107,56 +106,56 @@
       <header class="topbar">
         <button type="button" class="btn-hamburguesa no-print" onclick="abrirSidebarMovil()">☰</button>
         <h2 id="titulo-vista-actual">Avances y Resumen General</h2>
-        <div class="topbar-actions no-print">
-          <button type="button" id="btn-topbar-imprimir" class="btn btn-sm btn-gris" onclick="window.print()">🖨️ Imprimir</button>
-        </div>
+        <button type="button" id="btn-topbar-imprimir" class="btn btn-sm btn-morado no-print" onclick="window.print()">🖨️ Imprimir</button>
       </header>
 
-      <!-- ====================================== -->
-      <!-- 1. AVANCES Y RESUMEN GENERAL           -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           1. AVANCES Y RESUMEN GENERAL
+           ========================================== -->
       <section id="sec-avances" class="vista-seccion">
         <div class="grid-kpi">
           <div class="kpi-card">
-            <span class="kpi-label">Total Registrados</span>
-            <strong id="kpi-registrados" class="kpi-valor">0</strong>
+            <span class="kpi-label">Total Simpatizantes</span>
+            <span id="kpi-registrados" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Asistencias Confirmadas</span>
-            <strong id="kpi-asistieron" class="kpi-valor verde">0</strong>
+            <span class="kpi-label">Asistieron</span>
+            <span id="kpi-asistieron" class="kpi-valor verde">0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Porcentaje Asistencia</span>
-            <strong id="kpi-porcentaje" class="kpi-valor">0.0%</strong>
+            <span class="kpi-label">% Asistencia Global</span>
+            <span id="kpi-porcentaje" class="kpi-valor">0.0%</span>
             <div class="progreso-wrap"><div id="barra-asistencia-global" class="progreso-barra verde" style="width:0%;"></div></div>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Promotores Activos</span>
-            <strong id="kpi-promotores" class="kpi-valor">0</strong>
+            <span id="kpi-promotores" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Secciones con Registro</span>
-            <strong id="kpi-secciones" class="kpi-valor">0 / 60</strong>
+            <span id="kpi-secciones" class="kpi-valor">0 / 60</span>
             <div class="progreso-wrap"><div id="barra-secciones-activas" class="progreso-barra" style="width:0%;"></div></div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Desglose por las 60 Secciones de Cunduacán</h3>
+            <h3>Desglose por Sección (60 Secciones)</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelAvances()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFAvances()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFAvances()">📄 Exportar PDF</button>
             </div>
           </div>
+
           <div class="filtros-bar no-print">
-            <input type="text" id="filtro-avances-seccion" placeholder="Filtrar sección (ej. 0615)..." oninput="renderizarAvances()" />
+            <input type="text" id="filtro-avances-seccion" placeholder="Filtrar por sección (ej. 0615)..." oninput="renderizarAvances()" />
             <select id="filtro-avances-estado" onchange="renderizarAvances()">
               <option value="todas">Todas las secciones (60)</option>
               <option value="con">Con registros</option>
               <option value="sin">Sin registros</option>
             </select>
           </div>
+
           <div class="tabla-wrap">
             <table>
               <thead>
@@ -167,7 +166,7 @@
                   <th>Registrados</th>
                   <th>Asistieron</th>
                   <th>Pendientes</th>
-                  <th>% Asistencia</th>
+                  <th>% Avance</th>
                 </tr>
               </thead>
               <tbody id="tabla-avances-body"></tbody>
@@ -176,49 +175,46 @@
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 1B. AVANCE POR PROMOTOR (META = 15)    -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           1B. AVANCE POR PROMOTOR
+           ========================================== -->
       <section id="sec-avance-promotores" class="vista-seccion oculto">
         <div class="grid-kpi">
           <div class="kpi-card">
             <span class="kpi-label">Total Promotores</span>
-            <strong id="ap-kpi-total-promotores" class="kpi-valor">0</strong>
+            <span id="ap-kpi-total-promotores" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Simpatizantes Vinculados</span>
-            <strong id="ap-kpi-total-referidos" class="kpi-valor">0</strong>
+            <span id="ap-kpi-total-referidos" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Meta Cumplida (15+)</span>
-            <strong id="ap-kpi-cumplidos" class="kpi-valor verde">0</strong>
+            <span class="kpi-label">Metas Cumplidas (15+)</span>
+            <span id="ap-kpi-cumplidos" class="kpi-valor verde">0 / 0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Avance Global (Meta 15 c/u)</span>
-            <strong id="ap-kpi-porcentaje-global" class="kpi-valor">0.0%</strong>
+            <span class="kpi-label">% Cumplimiento Global</span>
+            <span id="ap-kpi-porcentaje-global" class="kpi-valor">0.0%</span>
             <div class="progreso-wrap"><div id="ap-barra-global" class="progreso-barra verde" style="width:0%;"></div></div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header-flex">
-            <div>
-              <h3>Avance Individual por Promotor (100% = 15 Simpatizantes)</h3>
-              <p style="font-size:0.85rem; color:#6b7280; margin-top:4px;">Contabiliza los simpatizantes registrados con el nombre del promotor en el campo Referencia.</p>
-            </div>
+            <h3>Cumplimiento por Promotor (Meta: 15 Simpatizantes = 100%)</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelAvancePromotores()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFAvancePromotores()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFAvancePromotores()">📄 Exportar PDF</button>
             </div>
           </div>
 
           <div class="filtros-bar no-print">
-            <input type="text" id="filtro-ap-seccion" placeholder="Sección (ej. 0615)..." oninput="renderizarAvancePromotores()" />
+            <input type="text" id="filtro-ap-seccion" placeholder="Filtrar por sección..." oninput="renderizarAvancePromotores()" />
             <input type="text" id="filtro-ap-busqueda" placeholder="Buscar promotor o localidad..." oninput="renderizarAvancePromotores()" />
             <select id="filtro-ap-estado" onchange="renderizarAvancePromotores()">
               <option value="todos">Todos los promotores</option>
               <option value="cumplida">Meta cumplida (15 o más)</option>
-              <option value="proceso">En progreso (1 a 14)</option>
+              <option value="proceso">En proceso (1 a 14)</option>
               <option value="cero">Sin registros (0)</option>
             </select>
           </div>
@@ -228,12 +224,12 @@
               <thead>
                 <tr>
                   <th>Sección</th>
-                  <th>Promotor</th>
+                  <th>Promotor (Clic para desplegar)</th>
                   <th>Teléfono</th>
                   <th>Localidad</th>
-                  <th>Simpatizantes</th>
-                  <th>Faltantes (Meta 15)</th>
-                  <th>Avance % (15 = 100%)</th>
+                  <th>Avance</th>
+                  <th>Faltantes</th>
+                  <th>% Meta</th>
                 </tr>
               </thead>
               <tbody id="tabla-avance-promotores-body"></tbody>
@@ -242,33 +238,30 @@
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 2. SIMPATIZANTES                       -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           2. SIMPATIZANTES
+           ========================================== -->
       <section id="sec-simpatizantes" class="vista-seccion oculto">
-        <div class="card no-print">
+        <div class="card">
           <div class="card-header-flex">
             <h3 id="titulo-form-simp">Registrar Simpatizante</h3>
-            <button type="button" class="btn btn-morado" onclick="iniciarEscaneoINE('simpatizante')">
-              📷 Escanear Credencial INE
-            </button>
+            <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('simpatizante')">📷 Escanear INE</button>
           </div>
-
           <div id="estado-ine-simpatizante" class="alerta-ine oculto"></div>
 
           <form id="form-simpatizante" class="form-grid">
             <input type="hidden" id="simp-id" />
             <div class="campo">
               <label for="simp-nombre">Nombre Completo (Apellidos y Nombres) *</label>
-              <input type="text" id="simp-nombre" required placeholder="Apellidos y nombres" />
+              <input type="text" id="simp-nombre" required placeholder="EJ. PEREZ LOPEZ JUAN" />
             </div>
             <div class="campo">
               <label for="simp-curp">CURP</label>
-              <input type="text" id="simp-curp" maxlength="18" placeholder="18 caracteres" style="text-transform:uppercase;" />
+              <input type="text" id="simp-curp" maxlength="18" placeholder="18 caracteres" />
             </div>
             <div class="campo">
               <label for="simp-clave-elector">Clave de Elector</label>
-              <input type="text" id="simp-clave-elector" maxlength="18" placeholder="18 caracteres" style="text-transform:uppercase;" />
+              <input type="text" id="simp-clave-elector" maxlength="18" placeholder="18 caracteres" />
             </div>
             <div class="campo">
               <label for="simp-telefono">Teléfono</label>
@@ -276,19 +269,19 @@
             </div>
             <div class="campo">
               <label for="simp-seccion">Sección Electoral *</label>
-              <input type="text" id="simp-seccion" list="lista-secciones-cunduacan" required placeholder="Ej. 0615" />
+              <input type="text" id="simp-seccion" list="lista-secciones-cunduacan" required maxlength="4" placeholder="Ej. 0615" />
             </div>
             <div class="campo">
-              <label for="simp-localidad">Localidad / Colonia</label>
-              <input type="text" id="simp-localidad" placeholder="Ranchería, poblado o colonia" />
+              <label for="simp-localidad">Localidad / Dirección</label>
+              <input type="text" id="simp-localidad" placeholder="Colonia, ranchería o poblado" />
             </div>
             <div class="campo">
               <label for="simp-referencia">Promotor / Referencia</label>
-              <input type="text" id="simp-referencia" list="lista-promotores-registrados" placeholder="Nombre del promotor que lo invita" />
+              <input type="text" id="simp-referencia" list="lista-promotores-registrados" placeholder="Nombre del promotor" />
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">Guardar Simpatizante</button>
-              <button type="button" id="btn-cancelar-simp" class="btn btn-gris oculto" onclick="resetFormSimpatizante()">Cancelar</button>
+              <button type="submit" class="btn btn-morado">💾 Guardar Simpatizante</button>
+              <button type="button" id="btn-cancelar-simp" class="btn btn-gris oculto" onclick="resetFormSimpatizante()">Cancelar Edición</button>
             </div>
           </form>
         </div>
@@ -297,21 +290,21 @@
           <div class="card-header-flex">
             <h3>Padrón de Simpatizantes (<span id="contador-simpatizantes">0</span>)</h3>
             <div class="acciones-excel no-print">
-              <button type="button" class="btn btn-sm btn-gris" onclick="descargarPlantillaSimpatizantes()">📄 Plantilla</button>
-              <label class="btn btn-sm btn-morado" style="cursor:pointer;">
+              <button type="button" class="btn btn-sm btn-gris" onclick="descargarPlantillaSimpatizantes()">📋 Plantilla</button>
+              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
                 📤 Importar Excel
                 <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarExcelSimpatizantes(event)" />
               </label>
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelSimpatizantes()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFSimpatizantes()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFSimpatizantes()">📄 Exportar PDF</button>
             </div>
           </div>
 
           <div class="filtros-bar no-print">
-            <input type="text" id="filtro-simp-seccion" placeholder="Sección..." oninput="renderizarSimpatizantes()" />
-            <input type="text" id="filtro-simp-busqueda" placeholder="Buscar nombre, CURP, clave elector, localidad..." oninput="renderizarSimpatizantes()" />
+            <input type="text" id="filtro-simp-seccion" placeholder="Filtrar por sección..." oninput="renderizarSimpatizantes()" />
+            <input type="text" id="filtro-simp-busqueda" placeholder="Buscar nombre, CURP, clave, promotor..." oninput="renderizarSimpatizantes()" />
             <select id="filtro-simp-asistencia" onchange="renderizarSimpatizantes()">
-              <option value="todos">Todos</option>
+              <option value="todos">Todos los estados</option>
               <option value="si">Asistieron</option>
               <option value="no">Pendientes</option>
             </select>
@@ -323,9 +316,9 @@
                 <tr>
                   <th>Asistió</th>
                   <th>Sección</th>
-                  <th>Nombre</th>
+                  <th>Nombre Completo</th>
                   <th>CURP</th>
-                  <th>Clave de Elector</th>
+                  <th>Clave Elector</th>
                   <th>Teléfono</th>
                   <th>Localidad</th>
                   <th>Promotor / Ref.</th>
@@ -338,79 +331,69 @@
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 3. PASE DE LISTA                       -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           3. PASE DE LISTA
+           ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
         <div class="grid-kpi">
           <div class="kpi-card">
             <span class="kpi-label">En Lista</span>
-            <strong id="pl-total" class="kpi-valor">0</strong>
+            <span id="pl-total" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Confirmados</span>
-            <strong id="pl-asistieron" class="kpi-valor verde">0</strong>
+            <span id="pl-asistieron" class="kpi-valor verde">0</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Pendientes</span>
-            <strong id="pl-pendientes" class="kpi-valor">0</strong>
+            <span id="pl-pendientes" class="kpi-valor">0</span>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Control de Asistencia</h3>
+            <h3>Verificación de Asistencia</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelPaseLista()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFPaseLista()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFPaseLista()">📄 Exportar PDF</button>
             </div>
           </div>
+
           <div class="filtros-bar no-print">
-            <input type="text" id="pl-filtro-seccion" placeholder="Sección..." oninput="renderizarPaseLista()" />
-            <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre o localidad..." oninput="renderizarPaseLista()" />
+            <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
+            <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre..." oninput="renderizarPaseLista()" />
             <select id="pl-filtro-estado" onchange="renderizarPaseLista()">
               <option value="todos">Todos</option>
-              <option value="no">Pendientes</option>
-              <option value="si">Confirmados</option>
+              <option value="no">Pendientes por confirmar</option>
+              <option value="si">Asistencia confirmada</option>
             </select>
           </div>
+
           <div class="tabla-wrap">
             <table>
-              <thead>
-                <tr>
-                  <th>Estado</th>
-                  <th>Sección</th>
-                  <th>Nombre</th>
-                  <th>Localidad</th>
-                  <th>Promotor / Ref.</th>
-                  <th>Acción</th>
-                </tr>
-              </thead>
+              <thead></thead>
               <tbody id="tabla-pase-lista-body"></tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 4. PROMOTORES                          -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           4. PROMOTORES
+           ========================================== -->
       <section id="sec-promotores" class="vista-seccion oculto">
-        <div class="card no-print">
+        <div class="card">
           <div class="card-header-flex">
             <h3 id="titulo-form-prom">Registrar Promotor</h3>
-            <button type="button" class="btn btn-morado" onclick="iniciarEscaneoINE('promotor')">
-              📷 Escanear Credencial INE
-            </button>
+            <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('promotor')">📷 Escanear INE</button>
           </div>
-
           <div id="estado-ine-promotor" class="alerta-ine oculto"></div>
 
           <form id="form-promotor" class="form-grid">
             <input type="hidden" id="prom-id" />
             <div class="campo">
               <label for="prom-nombre">Nombre Completo (Apellidos y Nombres) *</label>
-              <input type="text" id="prom-nombre" required placeholder="Apellidos y nombres" />
+              <input type="text" id="prom-nombre" required placeholder="EJ. GOMEZ RUIZ MARIA" />
             </div>
             <div class="campo">
               <label for="prom-telefono">Teléfono</label>
@@ -418,34 +401,34 @@
             </div>
             <div class="campo">
               <label for="prom-seccion">Sección Electoral *</label>
-              <input type="text" id="prom-seccion" list="lista-secciones-cunduacan" required placeholder="Ej. 0615" />
+              <input type="text" id="prom-seccion" list="lista-secciones-cunduacan" required maxlength="4" placeholder="Ej. 0615" />
             </div>
             <div class="campo">
-              <label for="prom-localidad">Localidad / Colonia</label>
-              <input type="text" id="prom-localidad" placeholder="Ranchería, poblado o colonia" />
+              <label for="prom-localidad">Localidad / Dirección</label>
+              <input type="text" id="prom-localidad" placeholder="Colonia, ranchería o poblado" />
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">Guardar Promotor</button>
-              <button type="button" id="btn-cancelar-prom" class="btn btn-gris oculto" onclick="resetFormPromotor()">Cancelar</button>
+              <button type="submit" class="btn btn-morado">💾 Guardar Promotor</button>
+              <button type="button" id="btn-cancelar-prom" class="btn btn-gris oculto" onclick="resetFormPromotor()">Cancelar Edición</button>
             </div>
           </form>
         </div>
 
         <div id="card-tabla-promotores" class="card">
           <div class="card-header-flex">
-            <h3>Lista de Promotores (<span id="contador-promotores">0</span>)</h3>
+            <h3>Red de Promotores (<span id="contador-promotores">0</span>)</h3>
             <div class="acciones-excel no-print">
-              <label class="btn btn-sm btn-morado" style="cursor:pointer;">
+              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
                 📤 Importar Excel
                 <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarExcelPromotores(event)" />
               </label>
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelPromotores()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFPromotores()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFPromotores()">📄 Exportar PDF</button>
             </div>
           </div>
 
           <div class="filtros-bar no-print">
-            <input type="text" id="filtro-prom-seccion" placeholder="Sección..." oninput="renderizarPromotores()" />
+            <input type="text" id="filtro-prom-seccion" placeholder="Filtrar por sección..." oninput="renderizarPromotores()" />
             <input type="text" id="filtro-prom-busqueda" placeholder="Buscar promotor o localidad..." oninput="renderizarPromotores()" />
           </div>
 
@@ -454,7 +437,7 @@
               <thead>
                 <tr>
                   <th>Sección</th>
-                  <th>Nombre</th>
+                  <th>Nombre del Promotor</th>
                   <th>Teléfono</th>
                   <th>Localidad</th>
                   <th>Simpatizantes</th>
@@ -467,94 +450,152 @@
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 5. ESTRUCTURA PRINCIPAL                -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           5. ESTRUCTURA PRINCIPAL (20 ZONAS, 37 RUTAS, 60 SECCIONES)
+           ========================================== -->
       <section id="sec-estructura" class="vista-seccion oculto">
         <div class="grid-kpi">
           <div class="kpi-card">
             <span class="kpi-label">Zonas Cubiertas</span>
-            <strong id="est-kpi-zonas" class="kpi-valor">0 / 20</strong>
+            <span id="est-kpi-zonas" class="kpi-valor">0 / 20</span>
             <div class="progreso-wrap"><div id="est-barra-zonas" class="progreso-barra" style="width:0%;"></div></div>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Rutas Cubiertas</span>
-            <strong id="est-kpi-rutas" class="kpi-valor">0 / 37</strong>
+            <span id="est-kpi-rutas" class="kpi-valor">0 / 37</span>
             <div class="progreso-wrap"><div id="est-barra-rutas" class="progreso-barra" style="width:0%;"></div></div>
           </div>
           <div class="kpi-card">
             <span class="kpi-label">Secciones Cubiertas</span>
-            <strong id="est-kpi-secciones" class="kpi-valor">0 / 60</strong>
+            <span id="est-kpi-secciones" class="kpi-valor verde">0 / 60</span>
             <div class="progreso-wrap"><div id="est-barra-secciones" class="progreso-barra verde" style="width:0%;"></div></div>
           </div>
         </div>
 
-        <div class="card no-print">
+        <!-- ARMAR ZONAS SIN DATOS PERSONALES -->
+        <div class="card">
           <div class="card-header-flex">
-            <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
-            <button type="button" class="btn btn-morado" onclick="iniciarEscaneoINE('estructura')">
-              📷 Escanear Credencial INE
-            </button>
+            <h3>🗺️ Armar Zonas (Asignar Rutas y Secciones sin Datos Personales)</h3>
+            <div class="acciones-excel no-print">
+              <button type="button" class="btn btn-sm btn-verde" onclick="descargarPlantillaEstructura()">📋 Descargar Plantilla Excel</button>
+            </div>
           </div>
 
+          <form id="form-config-zona" class="form-grid">
+            <div class="campo">
+              <label for="cfg-zona">Seleccionar Zona (1 a 20) *</label>
+              <select id="cfg-zona" required onchange="alCambiarZonaConfig()"></select>
+            </div>
+
+            <div class="campo campo-completo">
+              <label>Rutas que corresponden a esta Zona: <strong id="texto-rutas-config" style="color:var(--morado-principal);">Ninguna</strong></label>
+              <div id="grid-rutas-config" class="grid-chips-secciones"></div>
+            </div>
+
+            <div class="campo campo-completo">
+              <label>Secciones que corresponden a esta Zona: <strong id="texto-secciones-config" style="color:var(--morado-principal);">Ninguna</strong></label>
+              <div id="grid-secciones-config" class="grid-chips-secciones"></div>
+            </div>
+
+            <div class="campo-acciones">
+              <button type="submit" class="btn btn-morado">💾 Guardar Configuración de Zona</button>
+              <button type="button" class="btn btn-gris" onclick="resetFormConfigZona()">Limpiar Selección</button>
+            </div>
+          </form>
+
+          <div class="tabla-wrap" style="margin-top:16px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Zona</th>
+                  <th>Rutas Asignadas</th>
+                  <th>Secciones Asignadas</th>
+                  <th>Total Secciones</th>
+                  <th class="no-print">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-zonas-config-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- REGISTRO DE INTEGRANTES EN ESTRUCTURA PRINCIPAL -->
+        <div class="card">
+          <div class="card-header-flex">
+            <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
+            <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('estructura')">📷 Escanear INE</button>
+          </div>
           <div id="estado-ine-estructura" class="alerta-ine oculto"></div>
 
           <form id="form-estructura" class="form-grid">
             <input type="hidden" id="est-id" />
             <div class="campo">
               <label for="est-rol">Cargo en Estructura *</label>
-              <select id="est-rol" onchange="alCambiarRolEstructura()">
+              <select id="est-rol" required onchange="alCambiarRolEstructura()">
                 <option value="Coordinador de Zona">Coordinador de Zona</option>
                 <option value="Coordinador de Ruta">Coordinador de Ruta</option>
                 <option value="Coordinador de Sección">Coordinador de Sección</option>
               </select>
             </div>
             <div class="campo">
-              <label for="est-zona">Zona (1 - 20) *</label>
-              <select id="est-zona" required></select>
+              <label for="est-zona">Zona (1 a 20) *</label>
+              <select id="est-zona" required onchange="alCambiarZonaEstructura()"></select>
             </div>
-            <div class="campo oculto" id="grupo-est-ruta">
-              <label for="est-ruta">Ruta (1 - 37) *</label>
+            <div id="grupo-est-ruta" class="campo oculto">
+              <label for="est-ruta">Ruta (1 a 37) *</label>
               <select id="est-ruta"></select>
             </div>
             <div class="campo">
               <label for="est-nombres">Nombres *</label>
-              <input type="text" id="est-nombres" required />
+              <input type="text" id="est-nombres" required placeholder="EJ. CARLOS ALBERTO" />
             </div>
             <div class="campo">
               <label for="est-apellidos">Apellidos *</label>
-              <input type="text" id="est-apellidos" required />
+              <input type="text" id="est-apellidos" required placeholder="EJ. MENDEZ LOPEZ" />
             </div>
             <div class="campo">
               <label for="est-telefono">Teléfono</label>
-              <input type="tel" id="est-telefono" />
+              <input type="tel" id="est-telefono" placeholder="10 dígitos" />
             </div>
             <div class="campo">
-              <label for="est-localidad">Localidad</label>
-              <input type="text" id="est-localidad" />
+              <label for="est-correo">Correo Electrónico</label>
+              <input type="email" id="est-correo" placeholder="ejemplo@correo.com" />
+            </div>
+            <div class="campo">
+              <label for="est-localidad">Localidad / Dirección</label>
+              <input type="text" id="est-localidad" placeholder="Colonia, ranchería o poblado" />
             </div>
             <div class="campo campo-completo">
-              <label>Secciones asignadas: <strong id="texto-secciones-seleccionadas">Ninguna</strong></label>
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <label>Secciones Asignadas: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
+                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones de esta Zona</button>
+              </div>
               <div id="grid-secciones-estructura" class="grid-chips-secciones"></div>
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">Guardar en Estructura</button>
-              <button type="button" id="btn-cancelar-est" class="btn btn-gris oculto" onclick="resetFormEstructura()">Cancelar</button>
+              <button type="submit" class="btn btn-morado">💾 Guardar en Estructura</button>
+              <button type="button" id="btn-cancelar-est" class="btn btn-gris oculto" onclick="resetFormEstructura()">Cancelar Edición</button>
             </div>
           </form>
         </div>
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Integrantes Registrados (<span id="contador-estructura">0</span>)</h3>
+            <h3>Integrantes de Estructura (<span id="contador-estructura">0</span>)</h3>
             <div class="acciones-excel no-print">
+              <button type="button" class="btn btn-sm btn-gris" onclick="descargarPlantillaEstructura()">📋 Plantilla</button>
+              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
+                📤 Importar Excel
+                <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarExcelEstructura(event)" />
+              </label>
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelEstructura()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFEstructura()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFEstructura()">📄 Exportar PDF</button>
             </div>
           </div>
+
           <div class="filtros-bar no-print">
             <select id="filtro-est-zona" onchange="renderizarEstructura()">
-              <option value="">Todas las Zonas</option>
+              <option value="">Todas las Zonas (1-20)</option>
             </select>
             <select id="filtro-est-rol" onchange="renderizarEstructura()">
               <option value="">Todos los Cargos</option>
@@ -562,8 +603,9 @@
               <option value="Coordinador de Ruta">Coordinador de Ruta</option>
               <option value="Coordinador de Sección">Coordinador de Sección</option>
             </select>
-            <input type="text" id="filtro-est-busqueda" placeholder="Buscar nombre, sección o localidad..." oninput="renderizarEstructura()" />
+            <input type="text" id="filtro-est-busqueda" placeholder="Buscar nombre, correo, sección, localidad..." oninput="renderizarEstructura()" />
           </div>
+
           <div class="tabla-wrap">
             <table>
               <thead>
@@ -574,6 +616,7 @@
                   <th>Secciones</th>
                   <th>Nombre Completo</th>
                   <th>Teléfono</th>
+                  <th>Correo</th>
                   <th>Localidad</th>
                   <th class="no-print">Acciones</th>
                 </tr>
@@ -584,44 +627,46 @@
         </div>
       </section>
 
-      <!-- ====================================== -->
-      <!-- 6. USUARIOS / EQUIPO (SOLO ADMIN)      -->
-      <!-- ====================================== -->
+      <!-- ==========================================
+           6. USUARIOS Y EQUIPO
+           ========================================== -->
       <section id="sec-usuarios" class="vista-seccion oculto">
         <div class="card">
-          <h3>Crear Usuario del Sistema</h3>
+          <div class="card-header-flex">
+            <h3>Crear Nuevo Usuario</h3>
+          </div>
           <form id="form-usuario" class="form-grid">
             <div class="campo">
-              <label for="usu-nombre">Usuario *</label>
-              <input type="text" id="usu-nombre" required />
+              <label for="usu-nombre">Nombre de Usuario *</label>
+              <input type="text" id="usu-nombre" required placeholder="Ej. capturista1" />
             </div>
             <div class="campo">
-              <label for="usu-password">Contraseña Temporal *</label>
-              <input type="text" id="usu-password" required />
+              <label for="usu-password">Contraseña Inicial *</label>
+              <input type="text" id="usu-password" required placeholder="Contraseña temporal" />
             </div>
             <div class="campo">
-              <label for="usu-rol">Rol *</label>
+              <label for="usu-rol">Rol del Usuario *</label>
               <select id="usu-rol" onchange="toggleCampoSeccionUsuario()">
-                <option value="capturista">Capturista (Solo captura)</option>
-                <option value="pase_lista">Pase de Lista (por sección)</option>
-                <option value="admin">Administrador (Super Usuario)</option>
+                <option value="capturista">capturista (Solo captura)</option>
+                <option value="pase_lista">pase_lista (Asistencia por sección)</option>
+                <option value="admin">admin (Super Usuario)</option>
               </select>
             </div>
-            <div class="campo oculto" id="grupo-usu-seccion">
+            <div id="grupo-usu-seccion" class="campo oculto">
               <label for="usu-seccion">Sección Asignada *</label>
-              <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" placeholder="Ej. 0615" />
+              <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" maxlength="4" placeholder="Ej. 0615" />
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">Crear Usuario</button>
+              <button type="submit" class="btn btn-morado">➕ Crear Usuario</button>
             </div>
           </form>
         </div>
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Usuarios Activos</h3>
+            <h3>Usuarios Registrados</h3>
             <div class="acciones-excel no-print">
-              <button type="button" class="btn btn-sm btn-rojo" onclick="exportarPDFUsuarios()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFUsuarios()">📄 Exportar PDF</button>
             </div>
           </div>
           <div class="tabla-wrap">
@@ -631,7 +676,7 @@
                   <th>Usuario</th>
                   <th>Contraseña</th>
                   <th>Rol</th>
-                  <th>Sección Asignada</th>
+                  <th>Sección</th>
                   <th class="no-print">Acciones</th>
                 </tr>
               </thead>

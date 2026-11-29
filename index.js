@@ -41,6 +41,10 @@ function normalizarTexto(txt) {
   return String(txt || '').trim().toUpperCase();
 }
 
+function normalizarCorreo(txt) {
+  return String(txt || '').trim().toLowerCase();
+}
+
 function normalizarCodigoINE(txt) {
   return String(txt || '').replace(/\s+/g, '').trim().toUpperCase();
 }
@@ -162,8 +166,18 @@ async function inicializarBD() {
       nombres VARCHAR(150) NOT NULL,
       apellidos VARCHAR(150) NOT NULL,
       telefono VARCHAR(30),
+      correo VARCHAR(150),
       localidad VARCHAR(200),
       creado_en TIMESTAMP DEFAULT NOW()
+    );
+
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS correo VARCHAR(150);
+
+    CREATE TABLE IF NOT EXISTS configuracion_zonas (
+      zona INTEGER PRIMARY KEY,
+      rutas TEXT NOT NULL DEFAULT '',
+      secciones TEXT NOT NULL DEFAULT '',
+      actualizado_en TIMESTAMP DEFAULT NOW()
     );
 
     CREATE INDEX IF NOT EXISTS idx_simp_seccion ON simpatizantes(seccion);
@@ -659,6 +673,62 @@ app.post('/api/promotores/importar', async (req, res) => {
 });
 
 // ==========================================
+// CONFIGURACIÓN TERRITORIAL DE ZONAS (SIN DATOS PERSONALES)
+// ==========================================
+app.get('/api/zonas-config', async (_req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM configuracion_zonas ORDER BY zona ASC');
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al cargar la configuración de zonas.' });
+  }
+});
+
+app.post('/api/zonas-config', async (req, res) => {
+  try {
+    const zonaNum = Number(req.body.zona);
+    if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
+      return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20).' });
+    }
+
+    const rutasArr = Array.isArray(req.body.rutas)
+      ? req.body.rutas.map(Number).filter(r => r >= 1 && r <= 37).sort((a, b) => a - b)
+      : [];
+    const seccionesArr = Array.isArray(req.body.secciones)
+      ? req.body.secciones.map(normalizarSeccion).filter(Boolean).sort()
+      : [];
+
+    if (rutasArr.length === 0 && seccionesArr.length === 0) {
+      return res.status(400).json({ error: 'Selecciona al menos una ruta o una sección para armar la zona.' });
+    }
+
+    await pool.query(
+      `INSERT INTO configuracion_zonas (zona, rutas, secciones, actualizado_en)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (zona)
+       DO UPDATE SET rutas = EXCLUDED.rutas, secciones = EXCLUDED.secciones, actualizado_en = NOW()`,
+      [zonaNum, rutasArr.join(', '), seccionesArr.join(', ')]
+    );
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al guardar la configuración de la zona.' });
+  }
+});
+
+app.delete('/api/zonas-config/:zona', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM configuracion_zonas WHERE zona = $1', [Number(req.params.zona)]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al eliminar la configuración de la zona.' });
+  }
+});
+
+// ==========================================
 // ESTRUCTURA PRINCIPAL (20 ZONAS, 37 RUTAS, 60 SECCIONES)
 // ==========================================
 app.get('/api/estructura', async (_req, res) => {
@@ -673,13 +743,17 @@ app.get('/api/estructura', async (_req, res) => {
 
 app.post('/api/estructura', async (req, res) => {
   try {
-    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, localidad } = req.body;
+    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, correo, localidad } = req.body;
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
-      : normalizarSeccion(secciones);
+      : String(secciones || '')
+          .split(',')
+          .map(normalizarSeccion)
+          .filter(Boolean)
+          .join(', ');
 
     await pool.query(
-      'INSERT INTO estructura (rol, zona, ruta, seccion, nombres, apellidos, telefono, localidad) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      'INSERT INTO estructura (rol, zona, ruta, seccion, nombres, apellidos, telefono, correo, localidad) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [
         rol,
         Number(zona),
@@ -688,6 +762,7 @@ app.post('/api/estructura', async (req, res) => {
         normalizarTexto(nombres),
         normalizarTexto(apellidos),
         String(telefono || '').trim(),
+        normalizarCorreo(correo),
         normalizarTexto(localidad)
       ]
     );
@@ -700,13 +775,17 @@ app.post('/api/estructura', async (req, res) => {
 
 app.patch('/api/estructura/:id/editar', async (req, res) => {
   try {
-    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, localidad } = req.body;
+    const { rol, zona, ruta, secciones, nombres, apellidos, telefono, correo, localidad } = req.body;
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
-      : normalizarSeccion(secciones);
+      : String(secciones || '')
+          .split(',')
+          .map(normalizarSeccion)
+          .filter(Boolean)
+          .join(', ');
 
     await pool.query(
-      'UPDATE estructura SET rol = $1, zona = $2, ruta = $3, seccion = $4, nombres = $5, apellidos = $6, telefono = $7, localidad = $8 WHERE id = $9',
+      'UPDATE estructura SET rol = $1, zona = $2, ruta = $3, seccion = $4, nombres = $5, apellidos = $6, telefono = $7, correo = $8, localidad = $9 WHERE id = $10',
       [
         rol,
         Number(zona),
@@ -715,6 +794,7 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         normalizarTexto(nombres),
         normalizarTexto(apellidos),
         String(telefono || '').trim(),
+        normalizarCorreo(correo),
         normalizarTexto(localidad),
         req.params.id
       ]
@@ -723,6 +803,49 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al editar estructura.' });
+  }
+});
+
+app.post('/api/estructura/importar', async (req, res) => {
+  try {
+    const registros = Array.isArray(req.body.registros) ? req.body.registros : [];
+    let insertados = 0;
+
+    for (const r of registros) {
+      const zonaNum = Number(r.zona);
+      const nombresNorm = normalizarTexto(r.nombres);
+      const apellidosNorm = normalizarTexto(r.apellidos);
+      if (!zonaNum || !nombresNorm || !apellidosNorm) continue;
+
+      const rolFinal = String(r.rol || '').trim() || 'Coordinador de Sección';
+      const rutaNum = rolFinal === 'Coordinador de Zona' || !r.ruta ? null : Number(r.ruta);
+      const seccionesTexto = String(r.secciones || '')
+        .split(',')
+        .map(normalizarSeccion)
+        .filter(Boolean)
+        .join(', ');
+
+      await pool.query(
+        'INSERT INTO estructura (rol, zona, ruta, seccion, nombres, apellidos, telefono, correo, localidad) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+        [
+          rolFinal,
+          zonaNum,
+          rutaNum,
+          seccionesTexto,
+          nombresNorm,
+          apellidosNorm,
+          String(r.telefono || '').trim(),
+          normalizarCorreo(r.correo),
+          normalizarTexto(r.localidad)
+        ]
+      );
+      insertados++;
+    }
+
+    res.json({ ok: true, mensaje: `Se importaron ${insertados} integrantes a la estructura correctamente.` });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al importar estructura desde Excel.' });
   }
 });
 
