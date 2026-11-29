@@ -68,7 +68,6 @@ function parsearDetalleRutas(cfg) {
     }
   } catch (_) {}
 
-  // Respaldo para registros previos sin detalle_rutas
   const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
   const secciones = String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean);
   if (rutas.length === 1) {
@@ -78,6 +77,134 @@ function parsearDetalleRutas(cfg) {
     ruta: r,
     secciones: idx === 0 ? secciones : []
   }));
+}
+
+// ==========================================
+// GESTIÓN DE LOGOS PARA ENCABEZADO DE PDF
+// ==========================================
+function cargarImagenComoPNG(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: canvas.width,
+          height: canvas.height
+        });
+      } catch (_) {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function obtenerLogosPDF() {
+  const b64Mov = localStorage.getItem('pdf_logo_movimiento');
+  const b64Par = localStorage.getItem('pdf_logo_partido');
+
+  let movimiento = b64Mov ? await cargarImagenComoPNG(b64Mov) : null;
+  if (!movimiento) {
+    movimiento = (await cargarImagenComoPNG('./logo-movimiento.png')) ||
+                 (await cargarImagenComoPNG('./logo-movimiento.jpg'));
+  }
+
+  let partido = b64Par ? await cargarImagenComoPNG(b64Par) : null;
+  if (!partido) {
+    partido = (await cargarImagenComoPNG('./logo-partido.png')) ||
+              (await cargarImagenComoPNG('./logo-partido.jpg'));
+  }
+
+  return { movimiento, partido };
+}
+
+function calcularDimensionesLogo(logo, maxAncho, maxAlto) {
+  if (!logo || !logo.width || !logo.height) return null;
+  const ratio = logo.width / logo.height;
+  let alto = maxAlto;
+  let ancho = alto * ratio;
+  if (ancho > maxAncho) {
+    ancho = maxAncho;
+    alto = ancho / ratio;
+  }
+  return { ancho, alto };
+}
+
+function subirLogoPDF(e, tipo) {
+  const archivo = e.target.files && e.target.files[0];
+  if (!archivo) return;
+
+  const lector = new FileReader();
+  lector.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxAncho = 500;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxAncho) {
+        h = Math.round((h * maxAncho) / w);
+        w = maxAncho;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/png');
+      localStorage.setItem(`pdf_logo_${tipo}`, dataUrl);
+      actualizarVistaPreviaLogos();
+    };
+    img.src = ev.target.result;
+  };
+  lector.readAsDataURL(archivo);
+  e.target.value = '';
+}
+
+function quitarLogoPDF(tipo) {
+  localStorage.removeItem(`pdf_logo_${tipo}`);
+  actualizarVistaPreviaLogos();
+}
+
+async function actualizarVistaPreviaLogos() {
+  const logos = await obtenerLogosPDF();
+
+  ['movimiento', 'partido'].forEach(tipo => {
+    const imgEl = document.getElementById(`preview-logo-${tipo}`);
+    const estadoEl = document.getElementById(`estado-logo-${tipo}`);
+    const btnQuitar = document.getElementById(`btn-quitar-logo-${tipo}`);
+    if (!imgEl || !estadoEl || !btnQuitar) return;
+
+    const logoData = logos[tipo];
+    const tieneLocal = Boolean(localStorage.getItem(`pdf_logo_${tipo}`));
+
+    if (logoData) {
+      imgEl.src = logoData.dataUrl;
+      imgEl.classList.remove('oculto');
+      estadoEl.textContent = tieneLocal
+        ? 'Cargado desde este equipo (listo para PDF)'
+        : `Cargado desde archivo public/logo-${tipo}`;
+      estadoEl.style.color = 'var(--verde)';
+    } else {
+      imgEl.classList.add('oculto');
+      estadoEl.textContent = `Sin cargar (o coloca public/logo-${tipo}.png)`;
+      estadoEl.style.color = 'var(--texto-suave)';
+    }
+
+    if (tieneLocal) {
+      btnQuitar.classList.remove('oculto');
+    } else {
+      btnQuitar.classList.add('oculto');
+    }
+  });
 }
 
 // ==========================================
@@ -237,37 +364,53 @@ function asegurarBotonCerrarSesionTopbar() {
 }
 
 // ==========================================
-// GENERADOR DE REPORTES PDF (TABLAS)
+// GENERADOR DE REPORTES PDF (TABLAS CON AMBOS LOGOS)
 // ==========================================
-function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, orientacion = 'landscape' }) {
+async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, orientacion = 'landscape' }) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
     alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
     return;
   }
 
+  const logos = await obtenerLogosPDF();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: orientacion, unit: 'mm', format: 'letter' });
+  const anchoPagina = doc.internal.pageSize.getWidth();
   const fechaHora = new Date().toLocaleString('es-MX', {
     dateStyle: 'short',
     timeStyle: 'short'
   });
 
+  // Encabezado institucional blanco con borde morado y ambos logos
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 0, anchoPagina, 24, 'F');
   doc.setFillColor(59, 7, 100);
-  doc.rect(0, 0, doc.internal.pageSize.getWidth(), 22, 'F');
+  doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
-  doc.setTextColor(255, 255, 255);
+  const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 16);
+  if (dimMov) {
+    doc.addImage(logos.movimiento.dataUrl, 'PNG', 14, (22.5 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
+  }
+
+  const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
+  if (dimPar) {
+    doc.addImage(logos.partido.dataUrl, 'PNG', anchoPagina - 14 - dimPar.ancho, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+  }
+
+  doc.setTextColor(59, 7, 100);
   doc.setFontSize(13);
   doc.setFont('helvetica', 'bold');
-  doc.text(`Cunduacán 2027 · ${titulo}`, 14, 10);
+  doc.text(`Cunduacán 2027 · ${titulo}`, anchoPagina / 2, 10, { align: 'center' });
 
-  doc.setFontSize(9);
+  doc.setTextColor(88, 28, 135);
+  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${subtitulo}  |  Registros: ${filas.length}  |  Generado: ${fechaHora}`, 14, 17);
+  doc.text(`${subtitulo}  |  Registros: ${filas.length}  |  Generado: ${fechaHora}`, anchoPagina / 2, 16.5, { align: 'center' });
 
   doc.autoTable({
     head: [columnas],
     body: filas,
-    startY: 27,
+    startY: 28,
     theme: 'grid',
     styles: {
       fontSize: 8,
@@ -289,7 +432,6 @@ function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, or
     didDrawPage: (data) => {
       const totalPaginas = doc.internal.getNumberOfPages();
       const altoPagina = doc.internal.pageSize.getHeight();
-      const anchoPagina = doc.internal.pageSize.getWidth();
       doc.setFontSize(8);
       doc.setTextColor(107, 114, 128);
       doc.text(
@@ -312,6 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
   poblarCatalogosIniciales();
   configurarEventosFormularios();
   configurarListenerCamaraINE();
+  actualizarVistaPreviaLogos();
 
   const guardado = localStorage.getItem('usuario_territorial');
   if (guardado) {
@@ -395,6 +538,7 @@ function navegarA(idSeccion, titulo) {
     }
   }
   if (idSeccion === 'sec-estructura') {
+    actualizarVistaPreviaLogos();
     Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
       alCambiarZonaConfig();
       renderizarChipsSeccionesEstructura();
@@ -1114,37 +1258,53 @@ function exportarExcelAvancePromotores() {
   XLSX.writeFile(wb, 'Avance_Por_Promotor_Cunduacan_2027.xlsx');
 }
 
-function exportarPDFAvancePromotores() {
+async function exportarPDFAvancePromotores() {
   if (!window.jspdf || !window.jspdf.jsPDF) {
     alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
     return;
   }
 
+  const logos = await obtenerLogosPDF();
   const lista = obtenerAvancePromotoresFiltrados();
   const totalSimp = lista.reduce((acc, p) => acc + p.cantidad, 0);
   const totalPart = lista.reduce((acc, p) => acc + p.asistieron, 0);
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
+  const anchoPagina = doc.internal.pageSize.getWidth();
   const fechaHora = new Date().toLocaleString('es-MX', {
     dateStyle: 'short',
     timeStyle: 'short'
   });
 
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 0, anchoPagina, 24, 'F');
   doc.setFillColor(59, 7, 100);
-  doc.rect(0, 0, doc.internal.pageSize.getWidth(), 22, 'F');
+  doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
-  doc.setTextColor(255, 255, 255);
+  const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 16);
+  if (dimMov) {
+    doc.addImage(logos.movimiento.dataUrl, 'PNG', 14, (22.5 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
+  }
+
+  const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
+  if (dimPar) {
+    doc.addImage(logos.partido.dataUrl, 'PNG', anchoPagina - 14 - dimPar.ancho, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+  }
+
+  doc.setTextColor(59, 7, 100);
   doc.setFontSize(13);
   doc.setFont('helvetica', 'bold');
-  doc.text('Cunduacán 2027 · Avance por Promotor y Listado de Participación', 14, 10);
+  doc.text('Cunduacán 2027 · Avance por Promotor y Listado de Participación', anchoPagina / 2, 10, { align: 'center' });
 
-  doc.setFontSize(9);
+  doc.setTextColor(88, 28, 135);
+  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
     `Meta: 15 = 100%  |  Promotores: ${lista.length}  |  Simpatizantes: ${totalSimp}  |  Participaron: ${totalPart}  |  Generado: ${fechaHora}`,
-    14,
-    17
+    anchoPagina / 2,
+    16.5,
+    { align: 'center' }
   );
 
   const filasCuerpo = [];
@@ -1192,7 +1352,7 @@ function exportarPDFAvancePromotores() {
   doc.autoTable({
     head: [['Sección / #', 'Promotor / Simpatizante', 'Teléfono', 'Localidad / Dirección', 'Meta', 'Faltantes', 'Avance / Participación']],
     body: filasCuerpo,
-    startY: 27,
+    startY: 28,
     theme: 'grid',
     styles: {
       fontSize: 7.8,
@@ -1232,7 +1392,6 @@ function exportarPDFAvancePromotores() {
     didDrawPage: (data) => {
       const totalPaginas = doc.internal.getNumberOfPages();
       const altoPagina = doc.internal.pageSize.getHeight();
-      const anchoPagina = doc.internal.pageSize.getWidth();
       doc.setFontSize(8);
       doc.setTextColor(107, 114, 128);
       doc.text(
@@ -1939,7 +2098,6 @@ function renderizarEditorConfigZona() {
 
   const zonaActual = Number(document.getElementById('cfg-zona')?.value || 1);
 
-  // Detectar rutas y secciones ocupadas en OTRAS zonas
   const rutasOtrasZonas = new Map();
   const seccionesOtrasZonas = new Map();
 
@@ -1954,7 +2112,6 @@ function renderizarEditorConfigZona() {
     });
   });
 
-  // Secciones ocupadas en OTRAS rutas de ESTA MISMA zona
   const seccionesOtrasRutasMismaZona = new Map();
   mapaRutasConfig.forEach((setSecs, rNum) => {
     if (rNum === rutaActivaConfig) return;
@@ -1963,7 +2120,6 @@ function renderizarEditorConfigZona() {
     });
   });
 
-  // Render chips de Rutas (1 a 37)
   gridRutas.innerHTML = RUTAS_CUNDUACAN.map(r => {
     const enZona = mapaRutasConfig.has(r);
     const esActiva = rutaActivaConfig === r;
@@ -1988,7 +2144,6 @@ function renderizarEditorConfigZona() {
     return `<div class="${clases}" title="${titulo}" onclick="seleccionarOAgregarRutaConfig(${r})">${etiqueta}</div>`;
   }).join('');
 
-  // Render editor de secciones para la Ruta Activa
   if (rutaActivaConfig && mapaRutasConfig.has(rutaActivaConfig)) {
     bloqueRutaActiva.classList.remove('oculto');
     const secsDeEstaRuta = mapaRutasConfig.get(rutaActivaConfig);
@@ -2026,7 +2181,6 @@ function renderizarEditorConfigZona() {
     bloqueRutaActiva.classList.add('oculto');
   }
 
-  // Render resumen estructurado de la Zona actual
   const rutasOrdenadas = Array.from(mapaRutasConfig.keys()).sort((a, b) => a - b);
   if (rutasOrdenadas.length === 0) {
     resumenBox.innerHTML = `<span style="color:#6b7280;">Selecciona al menos una ruta arriba para asignarle sus secciones.</span>`;
@@ -2142,7 +2296,7 @@ async function eliminarConfigZona(zonaNum) {
 }
 
 // ==========================================
-// GENERADOR DE PDF RELLENABLE POR ZONA -> RUTA -> JEFE DE SECCIÓN
+// GENERADOR DE PDF RELLENABLE POR ZONA -> RUTA -> JEFE DE SECCIÓN (CON AMBOS LOGOS)
 // ==========================================
 function descargarPDFFormatoZonaActual() {
   const zonaNum = Number(document.getElementById('cfg-zona')?.value || 1);
@@ -2183,33 +2337,75 @@ function descargarPDFFormatoTodasZonas() {
   generarPDFFormatosZonas(lista, 'Formato_Estructura_Todas_Las_Zonas_Cunduacan_2027.pdf');
 }
 
-function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
+async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
     alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
     return;
   }
 
+  const logos = await obtenerLogosPDF();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
   const margenX = 14;
-  const anchoUtil = doc.internal.pageSize.getWidth() - margenX * 2; // ~187.9 mm
+  const anchoUtil = doc.internal.pageSize.getWidth() - margenX * 2;
   const limiteInferior = 264;
 
   function dibujarEncabezadoZona(y, zonaNum, esContinuacion = false) {
+    const altoBanner = 18;
+
+    // Marco institucional blanco con borde morado para que ambos logos resalten con claridad
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(107, 33, 168);
+    doc.setLineWidth(0.45);
+    doc.roundedRect(margenX, y, anchoUtil, altoBanner, 2, 2, 'FD');
+
+    // Franja inferior decorativa morada
     doc.setFillColor(59, 7, 100);
-    doc.roundedRect(margenX, y, anchoUtil, 13, 2, 2, 'F');
-    doc.setTextColor(255, 255, 255);
+    doc.rect(margenX, y + altoBanner - 1.5, anchoUtil, 1.5, 'F');
+
+    // Logo Movimiento (Izquierda)
+    const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 13);
+    if (dimMov) {
+      doc.addImage(
+        logos.movimiento.dataUrl,
+        'PNG',
+        margenX + 3,
+        y + (altoBanner - 1.5 - dimMov.alto) / 2,
+        dimMov.ancho,
+        dimMov.alto
+      );
+    }
+
+    // Logo Partido (Derecha)
+    const dimPar = calcularDimensionesLogo(logos.partido, 36, 13);
+    if (dimPar) {
+      doc.addImage(
+        logos.partido.dataUrl,
+        'PNG',
+        margenX + anchoUtil - 3 - dimPar.ancho,
+        y + (altoBanner - 1.5 - dimPar.alto) / 2,
+        dimPar.ancho,
+        dimPar.alto
+      );
+    }
+
+    // Título Zona centrado
+    doc.setTextColor(59, 7, 100);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
+    doc.setFontSize(14);
     doc.text(
       esContinuacion ? `ZONA ${zonaNum} (Continuación)` : `ZONA ${zonaNum}`,
-      margenX + 5,
-      y + 8.5
+      margenX + anchoUtil / 2,
+      y + 7.5,
+      { align: 'center' }
     );
+
+    doc.setTextColor(107, 33, 168);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text('Cunduacán 2027 · Estructura Principal', margenX + anchoUtil - 5, y + 8.5, { align: 'right' });
-    return y + 16;
+    doc.text('Cunduacán 2027 · Estructura Principal', margenX + anchoUtil / 2, y + 13, { align: 'center' });
+
+    return y + altoBanner + 3;
   }
 
   function dibujarBloqueFormulario(y, tituloCargo, detalleTerritorial, colorFondoHeader) {
@@ -2217,7 +2413,6 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     const altoFila = 8.2;
     const altoTotal = altoHeader + altoFila * 3;
 
-    // Cabecera del cargo
     doc.setFillColor(...colorFondoHeader);
     doc.rect(margenX, y, anchoUtil, altoHeader, 'F');
     doc.setDrawColor(140, 140, 150);
@@ -2240,14 +2435,12 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
 
-    // Fila 1: NOMBRES (50%) | APELLIDOS (50%)
     const mitad = anchoUtil / 2;
     doc.rect(margenX, yFila, mitad, altoFila, 'S');
     doc.rect(margenX + mitad, yFila, mitad, altoFila, 'S');
     doc.text('NOMBRES:', margenX + 2.5, yFila + 3.1);
     doc.text('APELLIDOS:', margenX + mitad + 2.5, yFila + 3.1);
 
-    // Fila 2: TELÉFONO (36%) | CORREO ELECTRÓNICO (64%)
     yFila += altoFila;
     const anchoTel = anchoUtil * 0.36;
     const anchoCorreo = anchoUtil - anchoTel;
@@ -2256,7 +2449,6 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     doc.text('TELÉFONO:', margenX + 2.5, yFila + 3.1);
     doc.text('CORREO ELECTRÓNICO:', margenX + anchoTel + 2.5, yFila + 3.1);
 
-    // Fila 3: LOCALIDAD / DIRECCIÓN (72%) | FIRMA (28%)
     yFila += altoFila;
     const anchoLoc = anchoUtil * 0.72;
     const anchoFirma = anchoUtil - anchoLoc;
@@ -2270,14 +2462,14 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
 
   listaZonas.forEach((zonaObj, idxZona) => {
     if (idxZona > 0) doc.addPage();
-    let y = 12;
+    let y = 10;
 
     const totalRutas = zonaObj.detalle_rutas.length;
     const todasSeccionesZona = Array.from(
       new Set(zonaObj.detalle_rutas.flatMap(r => r.secciones))
     ).sort();
 
-    // 1. Título de la Zona
+    // 1. Título de la Zona con Logos
     y = dibujarEncabezadoZona(y, zonaObj.zona, false);
 
     // 2. Formulario del Coordinador de Zona
@@ -2289,15 +2481,13 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
       [107, 33, 168]
     );
 
-    // 3. Por cada Ruta de la Zona: Formulario de Coordinador de Ruta + debajo cada Jefe de Sección
+    // 3. Por cada Ruta de la Zona: Formulario Coordinador de Ruta + debajo cada Jefe de Sección
     zonaObj.detalle_rutas.forEach(rutaObj => {
-      // Necesitamos espacio al menos para la barra de Ruta + Formulario Coordinador de Ruta (~44 mm)
       if (y + 44 > limiteInferior) {
         doc.addPage();
-        y = dibujarEncabezadoZona(12, zonaObj.zona, true);
+        y = dibujarEncabezadoZona(10, zonaObj.zona, true);
       }
 
-      // Separador visual de Ruta
       doc.setFillColor(243, 232, 255);
       doc.rect(margenX, y, anchoUtil, 6.5, 'F');
       doc.setDrawColor(126, 34, 206);
@@ -2313,7 +2503,6 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
       );
       y += 8;
 
-      // Formulario Coordinador de Ruta
       y = dibujarBloqueFormulario(
         y,
         `COORDINADOR DE RUTA ${rutaObj.ruta}`,
@@ -2321,11 +2510,10 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
         [126, 34, 206]
       );
 
-      // Debajo de la Ruta: Formulario para cada Jefe de Sección
       rutaObj.secciones.forEach(sec => {
         if (y + 35 > limiteInferior) {
           doc.addPage();
-          y = dibujarEncabezadoZona(12, zonaObj.zona, true);
+          y = dibujarEncabezadoZona(10, zonaObj.zona, true);
         }
         y = dibujarBloqueFormulario(
           y,
@@ -2339,7 +2527,6 @@ function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     });
   });
 
-  // Pie de página en todas las hojas
   const totalPaginas = doc.internal.getNumberOfPages();
   const altoPagina = doc.internal.pageSize.getHeight();
   const anchoPagina = doc.internal.pageSize.getWidth();

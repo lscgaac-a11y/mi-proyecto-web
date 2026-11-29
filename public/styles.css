@@ -436,6 +436,57 @@ body {
   margin-bottom: 16px;
 }
 
+/* ==========================================
+   BARRA DE LOGOS PARA PDF
+   ========================================== */
+.barra-logos-pdf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  background: #faf7ff;
+  border: 1px dashed #c084fc;
+  border-radius: 10px;
+}
+
+.logo-item-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--blanco);
+  border: 1px solid var(--morado-borde);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.logo-mini-preview {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.logo-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+}
+
+.logo-item-info strong {
+  color: var(--morado-oscuro);
+}
+
+.logo-item-info span {
+  color: var(--texto-suave);
+  font-size: 0.75rem;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -987,7 +1038,8 @@ tr.fila-detalle-promotor > td {
   }
 
   .form-grid,
-  .filtros-bar {
+  .filtros-bar,
+  .barra-logos-pdf {
     grid-template-columns: 1fr;
   }
 

@@ -472,13 +472,42 @@
           </div>
         </div>
 
-        <!-- ARMAR ZONAS Y RUTAS SIN DATOS PERSONALES + DESCARGA DE FORMATO PDF RELLENABLE -->
+        <!-- ARMAR ZONAS Y RUTAS + LOGOS Y DESCARGA DE FORMATO PDF RELLENABLE -->
         <div class="card">
           <div class="card-header-flex">
             <h3>🗺️ Armar Zonas y Rutas (Asignar Secciones por Ruta)</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-morado" onclick="descargarPDFFormatoZonaActual()">📄 PDF Formato (Esta Zona)</button>
               <button type="button" class="btn btn-sm btn-editar" onclick="descargarPDFFormatoTodasZonas()">📑 PDF Formato (Todas las Zonas)</button>
+            </div>
+          </div>
+
+          <!-- BARRA DE LOGOS PARA ENCABEZADO DE PDF -->
+          <div class="barra-logos-pdf no-print">
+            <div class="logo-item-box">
+              <img id="preview-logo-movimiento" class="logo-mini-preview oculto" alt="Logo Movimiento" />
+              <div class="logo-item-info">
+                <strong>Logo del Movimiento (Izquierda PDF)</strong>
+                <span id="estado-logo-movimiento">Sin cargar (o usa public/logo-movimiento.png)</span>
+              </div>
+              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
+                🖼️ Subir Logo
+                <input type="file" accept="image/*" class="oculto" onchange="subirLogoPDF(event, 'movimiento')" />
+              </label>
+              <button type="button" id="btn-quitar-logo-movimiento" class="btn btn-sm btn-gris oculto" onclick="quitarLogoPDF('movimiento')">✕</button>
+            </div>
+
+            <div class="logo-item-box">
+              <img id="preview-logo-partido" class="logo-mini-preview oculto" alt="Logo Partido" />
+              <div class="logo-item-info">
+                <strong>Logo del Partido (Derecha PDF)</strong>
+                <span id="estado-logo-partido">Sin cargar (o usa public/logo-partido.png)</span>
+              </div>
+              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
+                🖼️ Subir Logo
+                <input type="file" accept="image/*" class="oculto" onchange="subirLogoPDF(event, 'partido')" />
+              </label>
+              <button type="button" id="btn-quitar-logo-partido" class="btn btn-sm btn-gris oculto" onclick="quitarLogoPDF('partido')">✕</button>
             </div>
           </div>
 
