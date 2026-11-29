@@ -5,6 +5,13 @@
   --morado-hover: #581c87;
   --morado-suave: #f3e8ff;
   --morado-borde: #e9d5ff;
+
+  --naranja-mc: #f97316;
+  --naranja-oscuro: #ea580c;
+  --naranja-hover: #c2410c;
+  --naranja-suave: #fff7ed;
+  --naranja-borde: #fed7aa;
+
   --verde: #15803d;
   --verde-hover: #166534;
   --verde-suave: #dcfce7;
@@ -12,12 +19,12 @@
   --rojo-hover: #b91c1c;
   --ambar: #b45309;
   --ambar-suave: #fef3c7;
-  --fondo: #f5f3ff;
+  --fondo: #faf7ff;
   --blanco: #ffffff;
   --texto: #1f2937;
   --texto-suave: #6b7280;
   --borde: #e5e7eb;
-  --sombra: 0 2px 10px rgba(59, 7, 100, 0.07);
+  --sombra: 0 3px 12px rgba(59, 7, 100, 0.08);
 }
 
 * {
@@ -43,7 +50,7 @@ body {
 }
 
 /* ==========================================
-   PANTALLA DE LOGIN
+   PANTALLA DE LOGIN (MORADO + NARANJA MC)
    ========================================== */
 .login-wrap {
   min-height: 100vh;
@@ -52,7 +59,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: linear-gradient(135deg, var(--morado-oscuro) 0%, var(--morado-principal) 60%, var(--morado-medio) 100%);
+  background: linear-gradient(135deg, var(--morado-oscuro) 0%, var(--morado-principal) 55%, var(--naranja-oscuro) 100%);
 }
 
 .login-card {
@@ -61,7 +68,8 @@ body {
   background: var(--blanco);
   border-radius: 16px;
   padding: 32px 28px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
+  border-top: 5px solid var(--naranja-mc);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.28);
 }
 
 .login-header {
@@ -71,10 +79,11 @@ body {
 
 .login-badge {
   display: inline-block;
-  background: var(--morado-suave);
-  color: var(--morado-principal);
+  background: var(--naranja-suave);
+  color: var(--naranja-oscuro);
+  border: 1px solid var(--naranja-borde);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 800;
   padding: 4px 12px;
   border-radius: 999px;
   margin-bottom: 10px;
@@ -124,6 +133,7 @@ body {
   background: var(--blanco);
   border-radius: 14px;
   padding: 24px;
+  border-top: 4px solid var(--naranja-mc);
   box-shadow: 0 15px 35px rgba(0, 0, 0, 0.25);
 }
 
@@ -159,7 +169,7 @@ body {
 .sidebar {
   width: 260px;
   flex-shrink: 0;
-  background: linear-gradient(180deg, var(--morado-oscuro) 0%, var(--morado-principal) 100%);
+  background: linear-gradient(180deg, var(--morado-oscuro) 0%, var(--morado-principal) 75%, #86198f 100%);
   color: var(--blanco);
   display: flex;
   flex-direction: column;
@@ -170,6 +180,7 @@ body {
   max-height: 100dvh;
   overflow-y: auto;
   z-index: 200;
+  border-right: 3px solid var(--naranja-mc);
   transition: transform 0.25s ease;
 }
 
@@ -187,15 +198,16 @@ body {
 
 .brand-sub {
   font-size: 0.8rem;
-  opacity: 0.82;
+  color: var(--naranja-borde);
+  font-weight: 600;
   margin-top: 2px;
 }
 
 .sidebar-user {
   flex-shrink: 0;
   padding: 14px 20px;
-  background: rgba(0, 0, 0, 0.18);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .user-name {
@@ -204,8 +216,9 @@ body {
 }
 
 .user-role {
-  font-size: 0.78rem;
-  opacity: 0.85;
+  font-size: 0.76rem;
+  color: #fdba74;
+  font-weight: 700;
   text-transform: uppercase;
   margin-top: 2px;
 }
@@ -226,7 +239,7 @@ body {
   text-align: left;
   background: transparent;
   border: none;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.9);
   padding: 11px 14px;
   border-radius: 10px;
   font-size: 0.92rem;
@@ -239,21 +252,22 @@ body {
 }
 
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(249, 115, 22, 0.22);
   color: var(--blanco);
 }
 
 .menu-item.activo {
   background: var(--blanco);
   color: var(--morado-oscuro);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  border-left: 5px solid var(--naranja-mc);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
 .sidebar-footer {
   flex-shrink: 0;
   padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
   border-top: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, 0.14);
+  background: rgba(0, 0, 0, 0.16);
 }
 
 .sidebar-overlay {
@@ -288,6 +302,7 @@ body {
   padding: 14px 20px;
   border-radius: 14px;
   border: 1px solid var(--morado-borde);
+  border-left: 5px solid var(--naranja-mc);
   box-shadow: var(--sombra);
   display: flex;
   align-items: center;
@@ -307,9 +322,9 @@ body {
 .btn-hamburguesa {
   display: none;
   flex-shrink: 0;
-  background: var(--morado-suave);
-  color: var(--morado-oscuro);
-  border: 1px solid var(--morado-borde);
+  background: var(--naranja-suave);
+  color: var(--naranja-oscuro);
+  border: 1px solid var(--naranja-borde);
   border-radius: 8px;
   padding: 7px 12px;
   font-size: 1.2rem;
@@ -343,6 +358,7 @@ body {
   border-radius: 14px;
   padding: 16px 18px;
   border: 1px solid var(--morado-borde);
+  border-top: 3px solid var(--naranja-mc);
   box-shadow: var(--sombra);
   display: flex;
   flex-direction: column;
@@ -365,7 +381,7 @@ body {
 }
 
 .kpi-valor.verde {
-  color: var(--verde);
+  color: var(--naranja-oscuro);
 }
 
 .progreso-wrap {
@@ -380,13 +396,13 @@ body {
 
 .progreso-barra {
   height: 100%;
-  background: var(--morado-principal);
+  background: linear-gradient(90deg, var(--morado-principal), var(--naranja-mc));
   border-radius: 999px;
   transition: width 0.3s ease;
 }
 
 .progreso-barra.verde {
-  background: var(--verde);
+  background: linear-gradient(90deg, var(--naranja-oscuro), var(--naranja-mc));
 }
 
 /* ==========================================
@@ -416,6 +432,8 @@ body {
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--naranja-suave);
 }
 
 .acciones-excel {
@@ -428,8 +446,8 @@ body {
 .alerta-ine {
   padding: 11px 14px;
   border-radius: 8px;
-  border-left: 4px solid var(--morado-principal);
-  background: var(--morado-suave);
+  border-left: 4px solid var(--naranja-mc);
+  background: var(--naranja-suave);
   color: var(--morado-oscuro);
   font-size: 0.9rem;
   font-weight: 600;
@@ -445,8 +463,8 @@ body {
   gap: 12px;
   margin-bottom: 16px;
   padding: 12px;
-  background: #faf7ff;
-  border: 1px dashed #c084fc;
+  background: linear-gradient(90deg, #faf7ff 0%, var(--naranja-suave) 100%);
+  border: 1.5px dashed var(--naranja-mc);
   border-radius: 10px;
 }
 
@@ -509,6 +527,7 @@ body {
 
 .campo input,
 .campo select,
+.campo textarea,
 .filtros-bar input,
 .filtros-bar select {
   width: 100%;
@@ -524,11 +543,12 @@ body {
 
 .campo input:focus,
 .campo select:focus,
+.campo textarea:focus,
 .filtros-bar input:focus,
 .filtros-bar select:focus {
   outline: none;
-  border-color: var(--morado-principal);
-  box-shadow: 0 0 0 3px rgba(107, 33, 168, 0.14);
+  border-color: var(--naranja-mc);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.18);
 }
 
 .campo input.campo-bloqueado-ine {
@@ -567,8 +587,8 @@ body {
    EDITOR DE RUTAS Y SECCIONES EN ARMADO DE ZONAS
    ========================================== */
 .panel-ruta-activa {
-  background: #faf7ff;
-  border: 1.5px solid #c084fc;
+  background: var(--naranja-suave);
+  border: 1.5px solid var(--naranja-mc);
   border-radius: 12px;
   padding: 14px;
 }
@@ -607,12 +627,13 @@ body {
 }
 
 .resumen-ruta-fila:hover {
-  background: var(--morado-suave);
+  background: var(--naranja-suave);
+  border-color: var(--naranja-mc);
 }
 
 .resumen-ruta-fila.activa {
-  border-color: var(--morado-principal);
-  background: var(--morado-suave);
+  border-color: var(--naranja-mc);
+  background: var(--naranja-suave);
 }
 
 /* ==========================================
@@ -635,8 +656,9 @@ table {
 }
 
 thead {
-  background: var(--morado-oscuro);
+  background: linear-gradient(90deg, var(--morado-oscuro) 0%, var(--morado-principal) 100%);
   color: var(--blanco);
+  border-bottom: 3px solid var(--naranja-mc);
 }
 
 th {
@@ -661,7 +683,7 @@ tbody tr:nth-child(even) {
 }
 
 tbody tr:hover {
-  background: #f3e8ff;
+  background: var(--naranja-suave);
 }
 
 td.no-print {
@@ -681,7 +703,7 @@ td.no-print {
 
 .select-tabla-rol:focus {
   outline: none;
-  border-color: var(--morado-principal);
+  border-color: var(--naranja-mc);
 }
 
 /* ==========================================
@@ -735,13 +757,13 @@ td.no-print {
 }
 
 .btn-pag:hover:not(:disabled) {
-  background: var(--morado-suave);
-  border-color: var(--morado-principal);
+  background: var(--naranja-suave);
+  border-color: var(--naranja-mc);
 }
 
 .btn-pag.activo {
-  background: var(--morado-principal);
-  border-color: var(--morado-oscuro);
+  background: var(--naranja-oscuro);
+  border-color: var(--naranja-oscuro);
   color: var(--blanco);
 }
 
@@ -765,14 +787,14 @@ tr.fila-promotor-click {
 }
 
 tr.fila-promotor-click.expandida {
-  background-color: var(--morado-suave) !important;
+  background-color: var(--naranja-suave) !important;
 }
 
 .indicador-expandir {
   display: inline-block;
   width: 16px;
   font-size: 0.75rem;
-  color: var(--morado-principal);
+  color: var(--naranja-oscuro);
   font-weight: 800;
   margin-right: 4px;
 }
@@ -795,8 +817,8 @@ tr.fila-detalle-promotor > td {
 
 .panel-detalle-promotor {
   background: var(--blanco);
-  border: 1px solid #d8b4fe;
-  border-left: 4px solid var(--morado-principal);
+  border: 1px solid var(--naranja-borde);
+  border-left: 4px solid var(--naranja-mc);
   border-radius: 10px;
   padding: 12px 14px;
 }
@@ -840,7 +862,7 @@ tr.fila-detalle-promotor > td {
 }
 
 /* ==========================================
-   BOTONES Y ETIQUETAS (BADGES)
+   BOTONES Y ETIQUETAS (MORADO CHELO CANO + NARANJA MC)
    ========================================== */
 .btn {
   display: inline-flex;
@@ -880,13 +902,14 @@ tr.fila-detalle-promotor > td {
   background: var(--morado-hover);
 }
 
+/* Botón naranja Movimiento Ciudadano */
 .btn-verde {
-  background: var(--verde);
+  background: var(--naranja-oscuro);
   color: var(--blanco);
 }
 
 .btn-verde:hover {
-  background: var(--verde-hover);
+  background: var(--naranja-hover);
 }
 
 .btn-gris {
@@ -908,13 +931,13 @@ tr.fila-detalle-promotor > td {
 }
 
 .btn-editar {
-  background: var(--morado-suave);
-  color: var(--morado-oscuro);
-  border: 1px solid var(--morado-borde);
+  background: var(--naranja-suave);
+  color: var(--naranja-oscuro);
+  border: 1px solid var(--naranja-borde);
 }
 
 .btn-editar:hover {
-  background: #e9d5ff;
+  background: #ffedd5;
 }
 
 .badge {
@@ -932,8 +955,9 @@ tr.fila-detalle-promotor > td {
 }
 
 .badge-verde {
-  background: var(--verde-suave);
-  color: var(--verde);
+  background: var(--naranja-suave);
+  color: var(--naranja-oscuro);
+  border: 1px solid var(--naranja-borde);
 }
 
 .badge-ambar {
@@ -970,17 +994,21 @@ tr.fila-detalle-promotor > td {
 }
 
 .chip-seccion:hover {
-  background: var(--morado-suave);
+  background: var(--naranja-suave);
+  border-color: var(--naranja-mc);
 }
 
 .chip-seccion.seleccionada {
   background: var(--morado-principal);
-  border-color: var(--morado-oscuro);
+  border-color: var(--naranja-mc);
   color: var(--blanco);
 }
 
 .chip-seccion.ruta-en-edicion {
-  outline: 2.5px solid #f59e0b;
+  background: var(--naranja-oscuro);
+  border-color: var(--morado-oscuro);
+  color: var(--blanco);
+  outline: 2.5px solid var(--morado-oscuro);
   outline-offset: 1px;
 }
 

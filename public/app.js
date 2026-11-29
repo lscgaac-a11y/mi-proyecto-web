@@ -2977,7 +2977,7 @@ function descargarCedulaPDFPorId(id) {
 }
 
 // ==========================================
-// GENERADOR DE CÉDULA PDF DE ACTIVISMO Y MOVILIZACIÓN
+// GENERADOR DE CÉDULA PDF DE ACTIVISMO Y MOVILIZACIÓN (HOJA CARTA COMPLETA)
 // ==========================================
 async function generarCedulaActivismoPDF(reg) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
@@ -2988,9 +2988,9 @@ async function generarCedulaActivismoPDF(reg) {
   const logos = await obtenerLogosPDF();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
-  const anchoPagina = doc.internal.pageSize.getWidth();
-  const altoPagina = doc.internal.pageSize.getHeight();
-  const margenX = 15;
+  const anchoPagina = doc.internal.pageSize.getWidth();   // 215.9 mm
+  const altoPagina = doc.internal.pageSize.getHeight();   // 279.4 mm
+  const margenX = 14;
   const anchoUtil = anchoPagina - margenX * 2;
 
   const folio = reg.folio || `EST-2027-${String(reg.id).padStart(4, '0')}`;
@@ -3002,200 +3002,265 @@ async function generarCedulaActivismoPDF(reg) {
   const nombreCompleto = `${reg.nombres || ''} ${reg.apellido_paterno || ''} ${reg.apellido_materno || ''}`.trim()
     || `${reg.nombres || ''} ${reg.apellidos || ''}`.trim();
 
-  // 1. ENCABEZADO CON LOGO DEL PROYECTO Y LOGO DEL PARTIDO
+  // Marco exterior sutil de página completa
+  doc.setDrawColor(233, 213, 255);
+  doc.setLineWidth(0.4);
+  doc.rect(8, 8, anchoPagina - 16, altoPagina - 16, 'S');
+
+  // 1. ENCABEZADO CON LOGO DEL PROYECTO (IZQ) Y LOGO PARTIDO MC (DER)
+  let y = 12;
+  const altoHeaderBox = 28;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(107, 33, 168);
-  doc.setLineWidth(0.5);
-  doc.roundedRect(margenX, 10, anchoUtil, 24, 2, 2, 'FD');
+  doc.setLineWidth(0.6);
+  doc.roundedRect(margenX, y, anchoUtil, altoHeaderBox, 2.5, 2.5, 'FD');
 
-  const dimMov = calcularDimensionesLogo(logos.movimiento, 36, 18);
+  // Doble franja inferior bicolor (Morado Chelo Cano + Naranja MC)
+  doc.setFillColor(59, 7, 100);
+  doc.rect(margenX, y + altoHeaderBox - 2.4, anchoUtil / 2, 2.4, 'F');
+  doc.setFillColor(249, 115, 22);
+  doc.rect(margenX + anchoUtil / 2, y + altoHeaderBox - 2.4, anchoUtil / 2, 2.4, 'F');
+
+  const dimMov = calcularDimensionesLogo(logos.movimiento, 40, 20);
   if (dimMov) {
-    doc.addImage(logos.movimiento.dataUrl, 'PNG', margenX + 4, 10 + (24 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
+    doc.addImage(logos.movimiento.dataUrl, 'PNG', margenX + 4, y + (altoHeaderBox - 2.4 - dimMov.alto) / 2, dimMov.ancho, dimMov.alto);
   }
 
-  const dimPar = calcularDimensionesLogo(logos.partido, 36, 18);
+  const dimPar = calcularDimensionesLogo(logos.partido, 40, 20);
   if (dimPar) {
-    doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 4 - dimPar.ancho, 10 + (24 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+    doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 4 - dimPar.ancho, y + (altoHeaderBox - 2.4 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
   }
 
   doc.setTextColor(59, 7, 100);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text('CÉDULA DE ACTIVISMO Y MOVILIZACIÓN', anchoPagina / 2, 18, { align: 'center' });
+  doc.setFontSize(13);
+  doc.text('CÉDULA DE ACTIVISMO Y MOVILIZACIÓN', anchoPagina / 2, y + 9.5, { align: 'center' });
+
+  doc.setTextColor(234, 88, 12);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('PROYECTO CHELO CANO · MOVIMIENTO CIUDADANO', anchoPagina / 2, y + 16.5, { align: 'center' });
 
   doc.setTextColor(107, 33, 168);
-  doc.setFontSize(9.5);
-  doc.text('PROYECTO CHELO CANO · CUNDUACÁN, TABASCO', anchoPagina / 2, 24, { align: 'center' });
-
-  doc.setTextColor(75, 85, 99);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text('ESTRUCTURA TERRITORIAL PRINCIPAL', anchoPagina / 2, 29.5, { align: 'center' });
-
-  // 2. ESPACIO PARA FECHA Y FOLIO
-  let y = 37;
-  doc.setFillColor(243, 232, 255);
-  doc.setDrawColor(192, 132, 252);
-  doc.rect(margenX, y, anchoUtil, 9, 'FD');
-  doc.setTextColor(59, 7, 100);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(`FOLIO: ${folio}`, margenX + 4, y + 6);
-  doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 6, { align: 'right' });
-
-  // 3. I. DATOS PERSONALES
-  y += 12;
-  doc.setFillColor(59, 7, 100);
-  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('I. DATOS PERSONALES', margenX + 3, y + 4.5);
-
-  y += 6.5;
-  doc.setDrawColor(180, 180, 190);
-  doc.setTextColor(31, 41, 55);
-  const tercio = anchoUtil / 3;
-
-  doc.rect(margenX, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
-  doc.text('APELLIDO PATERNO:', margenX + 2, y + 3.2);
-  doc.text('APELLIDO MATERNO:', margenX + tercio + 2, y + 3.2);
-  doc.text('NOMBRE(S):', margenX + tercio * 2 + 2, y + 3.2);
-
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
-  doc.text(reg.apellido_paterno || '-', margenX + 2, y + 8);
-  doc.text(reg.apellido_materno || '-', margenX + tercio + 2, y + 8);
-  doc.text(reg.nombres || '-', margenX + tercio * 2 + 2, y + 8);
-
-  y += 10;
-  const mitad = anchoUtil / 2;
-  doc.rect(margenX, y, mitad, 10, 'S');
-  doc.rect(margenX + mitad, y, mitad, 10, 'S');
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
-  doc.text('FECHA DE NACIMIENTO:', margenX + 2, y + 3.2);
-  doc.text('TELÉFONO:', margenX + mitad + 2, y + 3.2);
-
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
-  doc.text(reg.fecha_nacimiento || '-', margenX + 2, y + 8);
-  doc.text(reg.telefono || '-', margenX + mitad + 2, y + 8);
-
-  // 4. II. DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN EN ESTRUCTURA
-  y += 13;
-  doc.setFillColor(107, 33, 168);
-  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('II. DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN TERRITORIAL', margenX + 3, y + 4.5);
-
-  y += 6.5;
-  doc.setTextColor(31, 41, 55);
-  doc.rect(margenX, y, anchoUtil, 11, 'S');
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
-  doc.text('DOMICILIO INE:', margenX + 2, y + 3.2);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
-  const domLineas = doc.splitTextToSize(reg.localidad || '-', anchoUtil - 4);
-  doc.text(domLineas[0] || '-', margenX + 2, y + 8.2);
-
-  y += 11;
-  doc.rect(margenX, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
-  doc.text('MUNICIPIO:', margenX + 2, y + 3.2);
-  doc.text('CÓDIGO POSTAL:', margenX + tercio + 2, y + 3.2);
-  doc.text('SECCIÓN(ES) ELECTORAL(ES):', margenX + tercio * 2 + 2, y + 3.2);
-
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8);
-  doc.text(reg.municipio || 'CUNDUACAN', margenX + 2, y + 8);
-  doc.text(reg.codigo_postal || '-', margenX + tercio + 2, y + 8);
-  doc.text(String(reg.seccion || '-'), margenX + tercio * 2 + 2, y + 8);
-
-  y += 10;
-  doc.rect(margenX, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio, y, tercio, 10, 'S');
-  doc.rect(margenX + tercio * 2, y, tercio, 10, 'S');
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.8);
-  doc.text('ROL EN LA ESTRUCTURA:', margenX + 2, y + 3.2);
-  doc.text('ZONA ASIGNADA:', margenX + tercio + 2, y + 3.2);
-  doc.text('RUTA ASIGNADA:', margenX + tercio * 2 + 2, y + 3.2);
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.8);
-  doc.setTextColor(59, 7, 100);
-  doc.text(String(reg.rol || '').toUpperCase(), margenX + 2, y + 8);
-  doc.text(`ZONA ${reg.zona}`, margenX + tercio + 2, y + 8);
-  doc.text(reg.ruta ? `RUTA ${reg.ruta}` : 'TODAS LAS RUTAS DE ZONA', margenX + tercio * 2 + 2, y + 8);
-
-  // 5. III. DECLARACIÓN DE COMPROMISO (DESDE TEXTAREA O ARCHIVO .TXT)
-  y += 13;
-  doc.setFillColor(59, 7, 100);
-  doc.rect(margenX, y, anchoUtil, 6.5, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('III. DECLARACIÓN DE COMPROMISO', margenX + 3, y + 4.5);
-
-  y += 10.5;
-  doc.setTextColor(31, 41, 55);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
+  doc.text('ESTRUCTURA TERRITORIAL PRINCIPAL · CUNDUACÁN, TABASCO', anchoPagina / 2, y + 22.5, { align: 'center' });
+
+  // 2. BARRA DE FECHA Y FOLIO
+  y += altoHeaderBox + 4;
+  doc.setFillColor(255, 247, 237);
+  doc.setDrawColor(249, 115, 22);
+  doc.setLineWidth(0.45);
+  doc.roundedRect(margenX, y, anchoUtil, 10.5, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(59, 7, 100);
+  doc.text(`FOLIO DE REGISTRO: ${folio}`, margenX + 4, y + 6.8);
+
+  doc.setTextColor(234, 88, 12);
+  doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 6.8, { align: 'right' });
+
+  // 3. SECCIÓN I: DATOS PERSONALES
+  y += 14.5;
+  doc.setFillColor(59, 7, 100);
+  doc.rect(margenX, y, anchoUtil, 7.5, 'F');
+  doc.setFillColor(249, 115, 22);
+  doc.rect(margenX, y, 3, 7.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('I. DATOS PERSONALES DEL INTEGRANTE', margenX + 5.5, y + 5.2);
+
+  y += 7.5;
+  doc.setDrawColor(192, 132, 252);
+  doc.setLineWidth(0.3);
+  const tercio = anchoUtil / 3;
+  const altoCelda = 12;
+
+  doc.rect(margenX, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'S');
+
+  doc.setTextColor(107, 33, 168);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('APELLIDO PATERNO:', margenX + 2.5, y + 3.8);
+  doc.text('APELLIDO MATERNO:', margenX + tercio + 2.5, y + 3.8);
+  doc.text('NOMBRE(S):', margenX + tercio * 2 + 2.5, y + 3.8);
+
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(reg.apellido_paterno || '-', margenX + 2.5, y + 9.2);
+  doc.text(reg.apellido_materno || '-', margenX + tercio + 2.5, y + 9.2);
+  doc.text(reg.nombres || '-', margenX + tercio * 2 + 2.5, y + 9.2);
+
+  y += altoCelda;
+  const mitad = anchoUtil / 2;
+  doc.rect(margenX, y, mitad, altoCelda, 'S');
+  doc.rect(margenX + mitad, y, mitad, altoCelda, 'S');
+
+  doc.setTextColor(107, 33, 168);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('FECHA DE NACIMIENTO:', margenX + 2.5, y + 3.8);
+  doc.text('TELÉFONO DE CONTACTO:', margenX + mitad + 2.5, y + 3.8);
+
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(reg.fecha_nacimiento || '-', margenX + 2.5, y + 9.2);
+  doc.text(reg.telefono || '-', margenX + mitad + 2.5, y + 9.2);
+
+  // 4. SECCIÓN II: DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN TERRITORIAL
+  y += altoCelda + 4.5;
+  doc.setFillColor(107, 33, 168);
+  doc.rect(margenX, y, anchoUtil, 7.5, 'F');
+  doc.setFillColor(249, 115, 22);
+  doc.rect(margenX, y, 3, 7.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('II. DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN TERRITORIAL', margenX + 5.5, y + 5.2);
+
+  y += 7.5;
+  doc.setDrawColor(192, 132, 252);
+  doc.rect(margenX, y, anchoUtil, 13, 'S');
+  doc.setTextColor(107, 33, 168);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('DOMICILIO INE:', margenX + 2.5, y + 3.8);
+
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.2);
+  const domLineas = doc.splitTextToSize(reg.localidad || '-', anchoUtil - 5);
+  doc.text(domLineas.slice(0, 2), margenX + 2.5, y + 8.8);
+
+  y += 13;
+  doc.rect(margenX, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'S');
+
+  doc.setTextColor(107, 33, 168);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('MUNICIPIO:', margenX + 2.5, y + 3.8);
+  doc.text('CÓDIGO POSTAL:', margenX + tercio + 2.5, y + 3.8);
+  doc.text('SECCIÓN(ES) ELECTORAL(ES):', margenX + tercio * 2 + 2.5, y + 3.8);
+
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(reg.municipio || 'CUNDUACAN', margenX + 2.5, y + 9.2);
+  doc.text(reg.codigo_postal || '-', margenX + tercio + 2.5, y + 9.2);
+  doc.setFont('helvetica', 'bold');
+  doc.text(String(reg.seccion || '-'), margenX + tercio * 2 + 2.5, y + 9.2);
+
+  y += altoCelda;
+  doc.setFillColor(250, 247, 255);
+  doc.rect(margenX, y, tercio, altoCelda, 'FD');
+  doc.rect(margenX + tercio, y, tercio, altoCelda, 'FD');
+  doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'FD');
+
+  doc.setTextColor(234, 88, 12);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('ROL EN LA ESTRUCTURA:', margenX + 2.5, y + 3.8);
+  doc.text('ZONA ASIGNADA:', margenX + tercio + 2.5, y + 3.8);
+  doc.text('RUTA ASIGNADA:', margenX + tercio * 2 + 2.5, y + 3.8);
+
+  doc.setTextColor(59, 7, 100);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(String(reg.rol || '').toUpperCase(), margenX + 2.5, y + 9.2);
+  doc.text(`ZONA ${reg.zona}`, margenX + tercio + 2.5, y + 9.2);
+  doc.text(reg.ruta ? `RUTA ${reg.ruta}` : 'TODAS LAS RUTAS', margenX + tercio * 2 + 2.5, y + 9.2);
+
+  // 5. SECCIÓN III: DECLARACIÓN DE COMPROMISO (ESPACIADO PARA CUBRIR EL CUERPO DE LA HOJA CARTA)
+  y += altoCelda + 4.5;
+  doc.setFillColor(234, 88, 12);
+  doc.rect(margenX, y, anchoUtil, 7.5, 'F');
+  doc.setFillColor(59, 7, 100);
+  doc.rect(margenX, y, 3, 7.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('III. DECLARACIÓN DE COMPROMISO Y PARTICIPACIÓN CIUDADANA', margenX + 5.5, y + 5.2);
+
+  y += 7.5;
+  const firmaY = altoPagina - 46; // Posición fija del bloque de firmas en la parte baja de la hoja carta
+  const altoCajaCompromiso = firmaY - y - 14;
+
+  // Recuadro contenedor de la declaración para equilibrar visualmente toda la hoja carta
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(233, 213, 255);
+  doc.setLineWidth(0.35);
+  doc.rect(margenX, y, anchoUtil, altoCajaCompromiso, 'FD');
+
+  let yTexto = y + 6.5;
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.4);
 
   const textoDeclaracion = (document.getElementById('est-declaracion-txt')?.value || DECLARACION_COMPROMISO_DEFAULT).trim();
-  const parrafos = textoDeclaracion.split('\n');
+  const parrafos = textoDeclaracion.split('\n').map(p => p.trim()).filter(Boolean);
+
+  // Calcular interlineado dinámico para aprovechar el alto del cuadro sin desbordar
+  const totalLineasAprox = parrafos.reduce((acc, p) => acc + doc.splitTextToSize(p, anchoUtil - 10).length, 0);
+  const espacioDisponible = altoCajaCompromiso - 10;
+  const pasoLinea = Math.min(5.4, Math.max(4.2, espacioDisponible / Math.max(1, totalLineasAprox + parrafos.length * 0.45)));
+
   parrafos.forEach(p => {
-    const limpio = p.trim();
-    if (!limpio) {
-      y += 2;
-      return;
-    }
-    const lineas = doc.splitTextToSize(limpio, anchoUtil);
-    doc.text(lineas, margenX, y);
-    y += lineas.length * 4.1 + 1.5;
+    const lineas = doc.splitTextToSize(p, anchoUtil - 10);
+    doc.text(lineas, margenX + 5, yTexto);
+    yTexto += lineas.length * pasoLinea + 2.4;
   });
 
-  // 6. IV. NOMBRES Y FIRMAS (INTEGRANTE Y ENLACE SUPERIOR JERÁRQUICO)
-  const firmaY = altoPagina - 46;
-  const anchoColFirma = (anchoUtil - 18) / 2;
-
-  doc.setDrawColor(59, 7, 100);
-  doc.setLineWidth(0.35);
+  // 6. SECCIÓN IV: NOMBRES Y FIRMAS (INTEGRANTE Y ENLACE SUPERIOR JERÁRQUICO)
+  const anchoColFirma = (anchoUtil - 16) / 2;
 
   // Firma izquierda: Integrante
-  doc.line(margenX, firmaY, margenX + anchoColFirma, firmaY);
+  doc.setDrawColor(59, 7, 100);
+  doc.setLineWidth(0.45);
+  doc.line(margenX + 4, firmaY, margenX + anchoColFirma - 4, firmaY);
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.3);
-  doc.setTextColor(31, 41, 55);
-  doc.text(nombreCompleto, margenX + anchoColFirma / 2, firmaY + 4.2, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text(`NOMBRE Y FIRMA · ${String(reg.rol || '').toUpperCase()}`, margenX + anchoColFirma / 2, firmaY + 8, { align: 'center' });
+  doc.setFontSize(8.8);
+  doc.setTextColor(59, 7, 100);
+  doc.text(nombreCompleto, margenX + anchoColFirma / 2, firmaY + 4.8, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.6);
+  doc.setTextColor(234, 88, 12);
+  doc.text(`NOMBRE Y FIRMA · ${String(reg.rol || '').toUpperCase()}`, margenX + anchoColFirma / 2, firmaY + 9, { align: 'center' });
 
   // Firma derecha: Enlace Superior Jerárquico
-  const col2X = margenX + anchoColFirma + 18;
-  doc.line(col2X, firmaY, col2X + anchoColFirma, firmaY);
+  const col2X = margenX + anchoColFirma + 16;
+  doc.setDrawColor(234, 88, 12);
+  doc.setLineWidth(0.45);
+  doc.line(col2X + 4, firmaY, col2X + anchoColFirma - 4, firmaY);
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.3);
-  doc.text(superior.nombre.toUpperCase(), col2X + anchoColFirma / 2, firmaY + 4.2, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text(`ENLACE SUPERIOR: ${superior.cargo.toUpperCase()}`, col2X + anchoColFirma / 2, firmaY + 8, { align: 'center' });
+  doc.setFontSize(8.8);
+  doc.setTextColor(59, 7, 100);
+  doc.text(superior.nombre.toUpperCase(), col2X + anchoColFirma / 2, firmaY + 4.8, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.6);
+  doc.setTextColor(234, 88, 12);
+  doc.text(`ENLACE SUPERIOR: ${superior.cargo.toUpperCase()}`, col2X + anchoColFirma / 2, firmaY + 9, { align: 'center' });
 
   // 7. PIE DE PÁGINA: AVISO DE PRIVACIDAD
   const footerY = altoPagina - 24;
-  doc.setDrawColor(209, 213, 219);
-  doc.setLineWidth(0.25);
-  doc.line(margenX, footerY - 3, margenX + anchoUtil, footerY - 3);
+  doc.setDrawColor(249, 115, 22);
+  doc.setLineWidth(0.4);
+  doc.line(margenX, footerY - 3.5, margenX + anchoUtil, footerY - 3.5);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
-  doc.setTextColor(107, 114, 128);
+  doc.setFontSize(7.2);
+  doc.setTextColor(75, 85, 99);
   const textoAviso = (document.getElementById('est-aviso-privacidad')?.value || AVISO_PRIVACIDAD_DEFAULT).trim();
   const lineasAviso = doc.splitTextToSize(textoAviso, anchoUtil);
   doc.text(lineasAviso, margenX, footerY);
