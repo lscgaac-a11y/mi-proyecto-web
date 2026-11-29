@@ -65,12 +65,10 @@ function limpiarDireccionINE(dir) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-  // Eliminar C.P. o código postal de 5 dígitos
   texto = texto
     .replace(/\bC\.?\s*P\.?\s*\d{5}\b/g, ' ')
     .replace(/(?:^|[\s,])\d{5}(?=[\s,]|$)/g, ' ');
 
-  // Eliminar municipio y estado únicamente si aparecen al final de la dirección
   texto = texto
     .replace(/(?:,\s*|\s+)(?:CUNDUACAN\s*,?\s*)?(?:TABASCO|TAB\.?)\s*$/g, '')
     .replace(/(?:,\s*|\s+)CUNDUACAN\s*$/g, '');
@@ -177,8 +175,11 @@ async function inicializarBD() {
       zona INTEGER PRIMARY KEY,
       rutas TEXT NOT NULL DEFAULT '',
       secciones TEXT NOT NULL DEFAULT '',
+      detalle_rutas TEXT NOT NULL DEFAULT '[]',
       actualizado_en TIMESTAMP DEFAULT NOW()
     );
+
+    ALTER TABLE configuracion_zonas ADD COLUMN IF NOT EXISTS detalle_rutas TEXT NOT NULL DEFAULT '[]';
 
     CREATE INDEX IF NOT EXISTS idx_simp_seccion ON simpatizantes(seccion);
     CREATE INDEX IF NOT EXISTS idx_prom_seccion ON promotores(seccion);
@@ -673,7 +674,7 @@ app.post('/api/promotores/importar', async (req, res) => {
 });
 
 // ==========================================
-// CONFIGURACIÓN TERRITORIAL DE ZONAS (SIN DATOS PERSONALES)
+// CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS (SIN DATOS PERSONALES)
 // ==========================================
 app.get('/api/zonas-config', async (_req, res) => {
   try {
@@ -692,23 +693,45 @@ app.post('/api/zonas-config', async (req, res) => {
       return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20).' });
     }
 
-    const rutasArr = Array.isArray(req.body.rutas)
-      ? req.body.rutas.map(Number).filter(r => r >= 1 && r <= 37).sort((a, b) => a - b)
-      : [];
-    const seccionesArr = Array.isArray(req.body.secciones)
-      ? req.body.secciones.map(normalizarSeccion).filter(Boolean).sort()
-      : [];
+    const detalleCrudo = Array.isArray(req.body.detalle_rutas) ? req.body.detalle_rutas : [];
+    const detalleLimpio = detalleCrudo
+      .map(item => {
+        const rNum = Number(item.ruta);
+        if (!rNum || rNum < 1 || rNum > 37) return null;
+        const secs = Array.isArray(item.secciones)
+          ? Array.from(new Set(item.secciones.map(normalizarSeccion).filter(Boolean))).sort()
+          : [];
+        return { ruta: rNum, secciones: secs };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.ruta - b.ruta);
 
-    if (rutasArr.length === 0 && seccionesArr.length === 0) {
-      return res.status(400).json({ error: 'Selecciona al menos una ruta o una sección para armar la zona.' });
+    if (detalleLimpio.length === 0) {
+      return res.status(400).json({ error: 'Agrega al menos una ruta a esta zona.' });
     }
 
+    const rutaSinSecciones = detalleLimpio.find(item => item.secciones.length === 0);
+    if (rutaSinSecciones) {
+      return res.status(400).json({
+        error: `Asigna al menos una sección electoral a la Ruta ${rutaSinSecciones.ruta}.`
+      });
+    }
+
+    const rutasArr = detalleLimpio.map(item => item.ruta);
+    const seccionesArr = Array.from(
+      new Set(detalleLimpio.flatMap(item => item.secciones))
+    ).sort();
+
     await pool.query(
-      `INSERT INTO configuracion_zonas (zona, rutas, secciones, actualizado_en)
-       VALUES ($1, $2, $3, NOW())
+      `INSERT INTO configuracion_zonas (zona, rutas, secciones, detalle_rutas, actualizado_en)
+       VALUES ($1, $2, $3, $4, NOW())
        ON CONFLICT (zona)
-       DO UPDATE SET rutas = EXCLUDED.rutas, secciones = EXCLUDED.secciones, actualizado_en = NOW()`,
-      [zonaNum, rutasArr.join(', '), seccionesArr.join(', ')]
+       DO UPDATE SET
+         rutas = EXCLUDED.rutas,
+         secciones = EXCLUDED.secciones,
+         detalle_rutas = EXCLUDED.detalle_rutas,
+         actualizado_en = NOW()`,
+      [zonaNum, rutasArr.join(', '), seccionesArr.join(', '), JSON.stringify(detalleLimpio)]
     );
 
     res.json({ ok: true });
@@ -817,7 +840,7 @@ app.post('/api/estructura/importar', async (req, res) => {
       const apellidosNorm = normalizarTexto(r.apellidos);
       if (!zonaNum || !nombresNorm || !apellidosNorm) continue;
 
-      const rolFinal = String(r.rol || '').trim() || 'Coordinador de Sección';
+      const rolFinal = String(r.rol || '').trim() || 'Jefe de Sección';
       const rutaNum = rolFinal === 'Coordinador de Zona' || !r.ruta ? null : Number(r.ruta);
       const seccionesTexto = String(r.secciones || '')
         .split(',')

@@ -161,7 +161,7 @@
               <thead>
                 <tr>
                   <th>Sección</th>
-                  <th>Coordinador de Sección</th>
+                  <th>Jefe / Coord. de Sección</th>
                   <th>Promotores</th>
                   <th>Registrados</th>
                   <th>Asistieron</th>
@@ -472,29 +472,43 @@
           </div>
         </div>
 
-        <!-- ARMAR ZONAS SIN DATOS PERSONALES -->
+        <!-- ARMAR ZONAS Y RUTAS SIN DATOS PERSONALES + DESCARGA DE FORMATO PDF RELLENABLE -->
         <div class="card">
           <div class="card-header-flex">
-            <h3>🗺️ Armar Zonas (Asignar Rutas y Secciones sin Datos Personales)</h3>
+            <h3>🗺️ Armar Zonas y Rutas (Asignar Secciones por Ruta)</h3>
             <div class="acciones-excel no-print">
-              <button type="button" class="btn btn-sm btn-verde" onclick="descargarPlantillaEstructura()">📋 Descargar Plantilla Excel</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="descargarPDFFormatoZonaActual()">📄 PDF Formato (Esta Zona)</button>
+              <button type="button" class="btn btn-sm btn-editar" onclick="descargarPDFFormatoTodasZonas()">📑 PDF Formato (Todas las Zonas)</button>
             </div>
           </div>
 
           <form id="form-config-zona" class="form-grid">
             <div class="campo">
-              <label for="cfg-zona">Seleccionar Zona (1 a 20) *</label>
+              <label for="cfg-zona">1. Seleccionar Zona (1 a 20) *</label>
               <select id="cfg-zona" required onchange="alCambiarZonaConfig()"></select>
             </div>
 
             <div class="campo campo-completo">
-              <label>Rutas que corresponden a esta Zona: <strong id="texto-rutas-config" style="color:var(--morado-principal);">Ninguna</strong></label>
+              <label>2. Selecciona las Rutas de esta Zona (clic para agregar o editar sus secciones):</label>
               <div id="grid-rutas-config" class="grid-chips-secciones"></div>
             </div>
 
-            <div class="campo campo-completo">
-              <label>Secciones que corresponden a esta Zona: <strong id="texto-secciones-config" style="color:var(--morado-principal);">Ninguna</strong></label>
+            <div id="bloque-editor-ruta-activa" class="campo campo-completo panel-ruta-activa oculto">
+              <div class="panel-ruta-activa-header">
+                <div>
+                  <strong id="titulo-ruta-activa" style="color:var(--morado-oscuro); font-size:0.96rem;">3. Secciones de la Ruta 1</strong>
+                  <span id="texto-secciones-ruta-activa" style="display:block; font-size:0.83rem; color:var(--morado-principal); font-weight:700; margin-top:2px;">Ninguna seleccionada</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-rojo" onclick="quitarRutaActivaDeZona()">✕ Quitar Ruta de esta Zona</button>
+              </div>
               <div id="grid-secciones-config" class="grid-chips-secciones"></div>
+            </div>
+
+            <div class="campo campo-completo">
+              <label>Resumen de Rutas y Secciones en esta Zona:</label>
+              <div id="resumen-rutas-zona-actual" class="resumen-rutas-box">
+                Selecciona al menos una ruta arriba para asignarle sus secciones.
+              </div>
             </div>
 
             <div class="campo-acciones">
@@ -508,8 +522,7 @@
               <thead>
                 <tr>
                   <th>Zona</th>
-                  <th>Rutas Asignadas</th>
-                  <th>Secciones Asignadas</th>
+                  <th>Desglose por Ruta y Secciones</th>
                   <th>Total Secciones</th>
                   <th class="no-print">Acciones</th>
                 </tr>
@@ -534,16 +547,16 @@
               <select id="est-rol" required onchange="alCambiarRolEstructura()">
                 <option value="Coordinador de Zona">Coordinador de Zona</option>
                 <option value="Coordinador de Ruta">Coordinador de Ruta</option>
-                <option value="Coordinador de Sección">Coordinador de Sección</option>
+                <option value="Jefe de Sección">Jefe de Sección</option>
               </select>
             </div>
             <div class="campo">
               <label for="est-zona">Zona (1 a 20) *</label>
-              <select id="est-zona" required onchange="alCambiarZonaEstructura()"></select>
+              <select id="est-zona" required onchange="alCambiarZonaORutaEstructura()"></select>
             </div>
             <div id="grupo-est-ruta" class="campo oculto">
               <label for="est-ruta">Ruta (1 a 37) *</label>
-              <select id="est-ruta"></select>
+              <select id="est-ruta" onchange="alCambiarZonaORutaEstructura()"></select>
             </div>
             <div class="campo">
               <label for="est-nombres">Nombres *</label>
@@ -568,7 +581,7 @@
             <div class="campo campo-completo">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                 <label>Secciones Asignadas: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
-                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones de esta Zona</button>
+                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones configuradas</button>
               </div>
               <div id="grid-secciones-estructura" class="grid-chips-secciones"></div>
             </div>
@@ -583,13 +596,11 @@
           <div class="card-header-flex">
             <h3>Integrantes de Estructura (<span id="contador-estructura">0</span>)</h3>
             <div class="acciones-excel no-print">
-              <button type="button" class="btn btn-sm btn-gris" onclick="descargarPlantillaEstructura()">📋 Plantilla</button>
               <label class="btn btn-sm btn-editar" style="cursor:pointer;">
                 📤 Importar Excel
                 <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarExcelEstructura(event)" />
               </label>
-              <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelEstructura()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFEstructura()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFEstructura()">📄 Exportar PDF Listado</button>
             </div>
           </div>
 
@@ -601,7 +612,7 @@
               <option value="">Todos los Cargos</option>
               <option value="Coordinador de Zona">Coordinador de Zona</option>
               <option value="Coordinador de Ruta">Coordinador de Ruta</option>
-              <option value="Coordinador de Sección">Coordinador de Sección</option>
+              <option value="Jefe de Sección">Jefe de Sección</option>
             </select>
             <input type="text" id="filtro-est-busqueda" placeholder="Buscar nombre, correo, sección, localidad..." oninput="renderizarEstructura()" />
           </div>

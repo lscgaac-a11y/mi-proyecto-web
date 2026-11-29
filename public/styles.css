@@ -513,6 +513,58 @@ body {
 }
 
 /* ==========================================
+   EDITOR DE RUTAS Y SECCIONES EN ARMADO DE ZONAS
+   ========================================== */
+.panel-ruta-activa {
+  background: #faf7ff;
+  border: 1.5px solid #c084fc;
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.panel-ruta-activa-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.resumen-rutas-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #faf7ff;
+  border: 1px solid var(--morado-borde);
+  border-radius: 10px;
+  font-size: 0.88rem;
+}
+
+.resumen-ruta-fila {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--blanco);
+  border: 1px solid var(--morado-borde);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.resumen-ruta-fila:hover {
+  background: var(--morado-suave);
+}
+
+.resumen-ruta-fila.activa {
+  border-color: var(--morado-principal);
+  background: var(--morado-suave);
+}
+
+/* ==========================================
    TABLAS DE DATOS (CON SCROLL HORIZONTAL)
    ========================================== */
 .tabla-wrap {
@@ -843,7 +895,7 @@ tr.fila-detalle-promotor > td {
    ========================================== */
 .grid-chips-secciones {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
   gap: 8px;
   margin-top: 8px;
   padding: 12px;
@@ -856,7 +908,7 @@ tr.fila-detalle-promotor > td {
   text-align: center;
   padding: 7px 4px;
   border-radius: 7px;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 700;
   background: var(--blanco);
   border: 1.5px solid #d8b4fe;
@@ -874,6 +926,11 @@ tr.fila-detalle-promotor > td {
   background: var(--morado-principal);
   border-color: var(--morado-oscuro);
   color: var(--blanco);
+}
+
+.chip-seccion.ruta-en-edicion {
+  outline: 2.5px solid #f59e0b;
+  outline-offset: 1px;
 }
 
 .chip-seccion.ocupada {

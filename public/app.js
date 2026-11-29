@@ -21,8 +21,10 @@ let cacheZonasConfig = [];
 let cacheUsuarios = [];
 
 let seccionesSeleccionadasEst = new Set();
-let rutasSeleccionadasCfg = new Set();
-let seccionesSeleccionadasCfg = new Set();
+
+// Mapa: rutaNum (number) -> Set<string> (secciones de esa ruta en la zona actual)
+let mapaRutasConfig = new Map();
+let rutaActivaConfig = null;
 
 let promotoresExpandidos = new Set();
 let destinoINEActual = null;
@@ -47,6 +49,35 @@ function esCapturista() {
 
 function esPaseLista() {
   return usuarioActual && usuarioActual.rol === 'pase_lista';
+}
+
+function parsearDetalleRutas(cfg) {
+  if (!cfg) return [];
+  try {
+    const arr = JSON.parse(cfg.detalle_rutas || '[]');
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map(item => ({
+          ruta: Number(item.ruta),
+          secciones: Array.isArray(item.secciones)
+            ? item.secciones.map(s => String(s).trim().padStart(4, '0')).filter(Boolean).sort()
+            : []
+        }))
+        .filter(item => item.ruta >= 1 && item.ruta <= 37)
+        .sort((a, b) => a.ruta - b.ruta);
+    }
+  } catch (_) {}
+
+  // Respaldo para registros previos sin detalle_rutas
+  const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
+  const secciones = String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (rutas.length === 1) {
+    return [{ ruta: rutas[0], secciones }];
+  }
+  return rutas.map((r, idx) => ({
+    ruta: r,
+    secciones: idx === 0 ? secciones : []
+  }));
 }
 
 // ==========================================
@@ -206,7 +237,7 @@ function asegurarBotonCerrarSesionTopbar() {
 }
 
 // ==========================================
-// GENERADOR DE REPORTES PDF (ESTILO INSTITUCIONAL)
+// GENERADOR DE REPORTES PDF (TABLAS)
 // ==========================================
 function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, orientacion = 'landscape' }) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
@@ -315,7 +346,7 @@ function poblarCatalogosIniciales() {
     }
   }
 
-  renderizarChipsConfigZona();
+  renderizarEditorConfigZona();
   renderizarChipsSeccionesEstructura();
 }
 
@@ -365,8 +396,9 @@ function navegarA(idSeccion, titulo) {
   }
   if (idSeccion === 'sec-estructura') {
     Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
+      alCambiarZonaConfig();
       renderizarChipsSeccionesEstructura();
-      actualizarBotonConfigZonaEnEstructura();
+      actualizarBotonConfigEnEstructura();
     });
   }
   if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
@@ -556,7 +588,7 @@ function configurarListenerCamaraINE() {
 }
 
 // ==========================================
-// LOGIN Y SESIÓN (SUPER USUARIO ADMIN / CAPTURISTA / PASE DE LISTA)
+// LOGIN Y SESIÓN
 // ==========================================
 function configurarEventosFormularios() {
   document.getElementById('form-login').addEventListener('submit', async (e) => {
@@ -669,15 +701,9 @@ function iniciarSesionUI() {
     document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
       if (btn.dataset.vista !== 'sec-pase-lista') btn.classList.add('oculto');
     });
-    if (plFiltroSeccion) {
-      plFiltroSeccion.classList.add('oculto');
-    }
-    if (btnImprimir) {
-      btnImprimir.classList.add('oculto');
-    }
-    if (kpiPaseLista) {
-      kpiPaseLista.classList.add('oculto');
-    }
+    if (plFiltroSeccion) plFiltroSeccion.classList.add('oculto');
+    if (btnImprimir) btnImprimir.classList.add('oculto');
+    if (kpiPaseLista) kpiPaseLista.classList.add('oculto');
     if (secPaseLista) {
       secPaseLista.querySelectorAll('.acciones-excel, button').forEach(el => {
         if (
@@ -721,6 +747,7 @@ async function cargarTodo() {
     cargarEstructura(),
     cargarZonasConfig()
   ]);
+  alCambiarZonaConfig();
   renderizarAvances();
   renderizarAvancePromotores();
   if (esSuperUsuario()) cargarUsuarios();
@@ -758,7 +785,8 @@ function obtenerFilasAvances() {
         : '0.0';
       const promsSec = cachePromotores.filter(p => p.seccion === sec).length;
       const coordSec = cacheEstructura.find(
-        e => e.rol === 'Coordinador de Sección' && String(e.seccion).split(',').map(s => s.trim()).includes(sec)
+        e => (e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') &&
+             String(e.seccion).split(',').map(s => s.trim()).includes(sec)
       );
 
       return {
@@ -826,7 +854,7 @@ function renderizarAvances() {
 function exportarExcelAvances() {
   const filas = obtenerFilasAvances().map(r => ({
     Seccion: r.seccion,
-    Coordinador: r.coordinador,
+    Jefe_Seccion: r.coordinador,
     Promotores: r.promotores,
     Registrados: r.registrados,
     Asistieron: r.asistieron,
@@ -852,7 +880,7 @@ function exportarPDFAvances() {
   generarPDFTabla({
     titulo: 'Avances y Resumen General por Sección',
     subtitulo: 'Desglose de las 60 secciones electorales',
-    columnas: ['Sección', 'Coordinador de Sección', 'Promotores', 'Registrados', 'Asistieron', 'Pendientes', '% Asistencia'],
+    columnas: ['Sección', 'Jefe de Sección', 'Promotores', 'Registrados', 'Asistieron', 'Pendientes', '% Asistencia'],
     filas,
     nombreArchivo: 'Avances_Secciones_Cunduacan_2027.pdf'
   });
@@ -1843,15 +1871,15 @@ async function importarExcelPromotores(e) {
 }
 
 // ==========================================
-// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS (SIN DATOS PERSONALES)
+// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS + PDF FORMATO RELLENABLE
 // ==========================================
 async function cargarZonasConfig() {
   const res = await fetch('/api/zonas-config');
   if (res.ok) {
     cacheZonasConfig = await res.json();
     renderizarTablaZonasConfig();
-    renderizarChipsConfigZona();
-    actualizarBotonConfigZonaEnEstructura();
+    renderizarEditorConfigZona();
+    actualizarBotonConfigEnEstructura();
   }
 }
 
@@ -1859,90 +1887,160 @@ function alCambiarZonaConfig() {
   const zonaNum = Number(document.getElementById('cfg-zona')?.value || 1);
   const existente = cacheZonasConfig.find(c => Number(c.zona) === zonaNum);
 
-  rutasSeleccionadasCfg.clear();
-  seccionesSeleccionadasCfg.clear();
+  mapaRutasConfig.clear();
+  rutaActivaConfig = null;
 
   if (existente) {
-    String(existente.rutas || '')
-      .split(',')
-      .map(r => Number(r.trim()))
-      .filter(Boolean)
-      .forEach(r => rutasSeleccionadasCfg.add(r));
-
-    String(existente.secciones || '')
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)
-      .forEach(s => seccionesSeleccionadasCfg.add(s));
+    const detalle = parsearDetalleRutas(existente);
+    detalle.forEach(item => {
+      mapaRutasConfig.set(item.ruta, new Set(item.secciones));
+    });
+    if (detalle.length > 0) {
+      rutaActivaConfig = detalle[0].ruta;
+    }
   }
 
-  renderizarChipsConfigZona();
+  renderizarEditorConfigZona();
 }
 
-function toggleChipRutaConfig(rutaNum) {
-  if (rutasSeleccionadasCfg.has(rutaNum)) {
-    rutasSeleccionadasCfg.delete(rutaNum);
+function seleccionarOAgregarRutaConfig(rutaNum) {
+  if (!mapaRutasConfig.has(rutaNum)) {
+    mapaRutasConfig.set(rutaNum, new Set());
+  }
+  rutaActivaConfig = rutaNum;
+  renderizarEditorConfigZona();
+}
+
+function quitarRutaActivaDeZona() {
+  if (!rutaActivaConfig) return;
+  mapaRutasConfig.delete(rutaActivaConfig);
+  const restantes = Array.from(mapaRutasConfig.keys()).sort((a, b) => a - b);
+  rutaActivaConfig = restantes.length > 0 ? restantes[0] : null;
+  renderizarEditorConfigZona();
+}
+
+function toggleChipSeccionRutaConfig(sec) {
+  if (!rutaActivaConfig || !mapaRutasConfig.has(rutaActivaConfig)) return;
+  const setSecs = mapaRutasConfig.get(rutaActivaConfig);
+  if (setSecs.has(sec)) {
+    setSecs.delete(sec);
   } else {
-    rutasSeleccionadasCfg.add(rutaNum);
+    setSecs.add(sec);
   }
-  renderizarChipsConfigZona();
+  renderizarEditorConfigZona();
 }
 
-function toggleChipSeccionConfig(sec) {
-  if (seccionesSeleccionadasCfg.has(sec)) {
-    seccionesSeleccionadasCfg.delete(sec);
-  } else {
-    seccionesSeleccionadasCfg.add(sec);
-  }
-  renderizarChipsConfigZona();
-}
-
-function renderizarChipsConfigZona() {
+function renderizarEditorConfigZona() {
   const gridRutas = document.getElementById('grid-rutas-config');
+  const bloqueRutaActiva = document.getElementById('bloque-editor-ruta-activa');
   const gridSecciones = document.getElementById('grid-secciones-config');
-  if (!gridRutas || !gridSecciones) return;
+  const resumenBox = document.getElementById('resumen-rutas-zona-actual');
+  if (!gridRutas || !bloqueRutaActiva || !gridSecciones || !resumenBox) return;
 
   const zonaActual = Number(document.getElementById('cfg-zona')?.value || 1);
 
-  const rutasOcupadas = new Map();
-  const seccionesOcupadas = new Map();
+  // Detectar rutas y secciones ocupadas en OTRAS zonas
+  const rutasOtrasZonas = new Map();
+  const seccionesOtrasZonas = new Map();
 
   cacheZonasConfig.forEach(cfg => {
     if (Number(cfg.zona) === zonaActual) return;
-    String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean).forEach(r => {
-      rutasOcupadas.set(r, cfg.zona);
-    });
-    String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean).forEach(s => {
-      seccionesOcupadas.set(s, cfg.zona);
+    const detalle = parsearDetalleRutas(cfg);
+    detalle.forEach(item => {
+      rutasOtrasZonas.set(item.ruta, cfg.zona);
+      item.secciones.forEach(sec => {
+        seccionesOtrasZonas.set(sec, `Zona ${cfg.zona} · Ruta ${item.ruta}`);
+      });
     });
   });
 
+  // Secciones ocupadas en OTRAS rutas de ESTA MISMA zona
+  const seccionesOtrasRutasMismaZona = new Map();
+  mapaRutasConfig.forEach((setSecs, rNum) => {
+    if (rNum === rutaActivaConfig) return;
+    setSecs.forEach(sec => {
+      seccionesOtrasRutasMismaZona.set(sec, rNum);
+    });
+  });
+
+  // Render chips de Rutas (1 a 37)
   gridRutas.innerHTML = RUTAS_CUNDUACAN.map(r => {
-    const sel = rutasSeleccionadasCfg.has(r);
-    const zonaDuena = rutasOcupadas.get(r);
-    const clases = ['chip-seccion', sel ? 'seleccionada' : '', !sel && zonaDuena ? 'ocupada' : ''].filter(Boolean).join(' ');
-    const titulo = zonaDuena ? `Asignada a Zona ${zonaDuena}` : `Ruta ${r}`;
-    return `<div class="${clases}" title="${titulo}" onclick="toggleChipRutaConfig(${r})">R-${r}</div>`;
+    const enZona = mapaRutasConfig.has(r);
+    const esActiva = rutaActivaConfig === r;
+    const zonaDuena = rutasOtrasZonas.get(r);
+    const clases = [
+      'chip-seccion',
+      enZona ? 'seleccionada' : '',
+      esActiva ? 'ruta-en-edicion' : '',
+      !enZona && zonaDuena ? 'ocupada' : ''
+    ].filter(Boolean).join(' ');
+
+    const countSecs = enZona ? mapaRutasConfig.get(r).size : 0;
+    const etiqueta = enZona ? `R-${r} (${countSecs})` : `R-${r}`;
+    const titulo = esActiva
+      ? `Editando secciones de Ruta ${r}`
+      : enZona
+        ? `Clic para editar secciones de Ruta ${r}`
+        : zonaDuena
+          ? `Asignada a Zona ${zonaDuena}`
+          : `Agregar Ruta ${r} a Zona ${zonaActual}`;
+
+    return `<div class="${clases}" title="${titulo}" onclick="seleccionarOAgregarRutaConfig(${r})">${etiqueta}</div>`;
   }).join('');
 
-  gridSecciones.innerHTML = SECCIONES_CUNDUACAN.map(sec => {
-    const sel = seccionesSeleccionadasCfg.has(sec);
-    const zonaDuena = seccionesOcupadas.get(sec);
-    const clases = ['chip-seccion', sel ? 'seleccionada' : '', !sel && zonaDuena ? 'ocupada' : ''].filter(Boolean).join(' ');
-    const titulo = zonaDuena ? `Asignada a Zona ${zonaDuena}` : `Sección ${sec}`;
-    return `<div class="${clases}" title="${titulo}" onclick="toggleChipSeccionConfig('${sec}')">${sec}</div>`;
-  }).join('');
+  // Render editor de secciones para la Ruta Activa
+  if (rutaActivaConfig && mapaRutasConfig.has(rutaActivaConfig)) {
+    bloqueRutaActiva.classList.remove('oculto');
+    const secsDeEstaRuta = mapaRutasConfig.get(rutaActivaConfig);
 
-  const txtRutas = document.getElementById('texto-rutas-config');
-  if (txtRutas) {
-    const arrR = Array.from(rutasSeleccionadasCfg).sort((a, b) => a - b);
-    txtRutas.textContent = arrR.length > 0 ? arrR.map(r => `Ruta ${r}`).join(', ') : 'Ninguna';
+    document.getElementById('titulo-ruta-activa').textContent =
+      `3. Secciones que componen la Ruta ${rutaActivaConfig} (Zona ${zonaActual}):`;
+
+    const arrSecs = Array.from(secsDeEstaRuta).sort();
+    document.getElementById('texto-secciones-ruta-activa').textContent =
+      arrSecs.length > 0 ? `Seleccionadas (${arrSecs.length}): ${arrSecs.join(', ')}` : 'Ninguna sección seleccionada aún';
+
+    gridSecciones.innerHTML = SECCIONES_CUNDUACAN.map(sec => {
+      const sel = secsDeEstaRuta.has(sec);
+      const otraRutaAqui = seccionesOtrasRutasMismaZona.get(sec);
+      const otraZona = seccionesOtrasZonas.get(sec);
+      const ocupada = !sel && (otraRutaAqui || otraZona);
+
+      const clases = [
+        'chip-seccion',
+        sel ? 'seleccionada' : '',
+        ocupada ? 'ocupada' : ''
+      ].filter(Boolean).join(' ');
+
+      const titulo = sel
+        ? `Sección ${sec} asignada a Ruta ${rutaActivaConfig}`
+        : otraRutaAqui
+          ? `Asignada a Ruta ${otraRutaAqui} de esta misma Zona`
+          : otraZona
+            ? `Asignada a ${otraZona}`
+            : `Asignar Sección ${sec} a Ruta ${rutaActivaConfig}`;
+
+      return `<div class="${clases}" title="${titulo}" onclick="toggleChipSeccionRutaConfig('${sec}')">${sec}</div>`;
+    }).join('');
+  } else {
+    bloqueRutaActiva.classList.add('oculto');
   }
 
-  const txtSec = document.getElementById('texto-secciones-config');
-  if (txtSec) {
-    const arrS = Array.from(seccionesSeleccionadasCfg).sort();
-    txtSec.textContent = arrS.length > 0 ? arrS.join(', ') : 'Ninguna';
+  // Render resumen estructurado de la Zona actual
+  const rutasOrdenadas = Array.from(mapaRutasConfig.keys()).sort((a, b) => a - b);
+  if (rutasOrdenadas.length === 0) {
+    resumenBox.innerHTML = `<span style="color:#6b7280;">Selecciona al menos una ruta arriba para asignarle sus secciones.</span>`;
+  } else {
+    resumenBox.innerHTML = rutasOrdenadas.map(r => {
+      const secs = Array.from(mapaRutasConfig.get(r) || []).sort();
+      const esActiva = r === rutaActivaConfig;
+      return `
+        <div class="resumen-ruta-fila ${esActiva ? 'activa' : ''}" onclick="seleccionarOAgregarRutaConfig(${r})">
+          <span class="badge badge-morado">Ruta ${r}</span>
+          <span>${secs.length > 0 ? `Secciones: <strong>${secs.join(', ')}</strong>` : '<em style="color:#b45309;">Sin secciones asignadas (clic para asignar)</em>'}</span>
+        </div>
+      `;
+    }).join('');
   }
 }
 
@@ -1953,8 +2051,8 @@ function renderizarTablaZonasConfig() {
   if (cacheZonasConfig.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" style="text-align:center; color:#6b7280; padding:14px;">
-          Aún no hay zonas armadas. Selecciona una Zona arriba, asigna sus Rutas y Secciones y guarda para descargar la plantilla prellenada.
+        <td colspan="4" style="text-align:center; color:#6b7280; padding:14px;">
+          Aún no hay zonas armadas. Selecciona una Zona arriba, agrega sus Rutas con sus Secciones y guarda para descargar el formato PDF rellenable.
         </td>
       </tr>
     `;
@@ -1962,24 +2060,19 @@ function renderizarTablaZonasConfig() {
   }
 
   tbody.innerHTML = cacheZonasConfig.map(cfg => {
-    const listaRutas = String(cfg.rutas || '')
-      .split(',')
-      .map(r => r.trim())
-      .filter(Boolean)
-      .map(r => `Ruta ${r}`)
-      .join(', ');
-    const listaSecciones = String(cfg.secciones || '')
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
+    const detalle = parsearDetalleRutas(cfg);
+    const totalSecciones = detalle.reduce((acc, item) => acc + item.secciones.length, 0);
+    const desgloseHtml = detalle.map(item =>
+      `<div style="margin-bottom:3px;"><strong>Ruta ${item.ruta}:</strong> ${item.secciones.length > 0 ? item.secciones.join(', ') : 'Sin secciones'}</div>`
+    ).join('');
 
     return `
       <tr>
         <td><strong>Zona ${cfg.zona}</strong></td>
-        <td>${listaRutas || '<span style="color:#9ca3af;">Sin rutas</span>'}</td>
-        <td>${listaSecciones.length > 0 ? listaSecciones.join(', ') : '<span style="color:#9ca3af;">Sin secciones</span>'}</td>
-        <td><span class="badge badge-morado">${listaSecciones.length}</span></td>
+        <td>${desgloseHtml || '<span style="color:#9ca3af;">Sin rutas</span>'}</td>
+        <td><span class="badge badge-morado">${totalSecciones}</span></td>
         <td class="no-print">
+          <button type="button" class="btn btn-sm btn-morado" onclick="descargarPDFFormatoUnaZona(${cfg.zona})">📄 PDF Formato</button>
           <button type="button" class="btn btn-sm btn-editar" onclick="editarConfigZona(${cfg.zona})">Editar</button>
           <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarConfigZona(${cfg.zona})">Eliminar</button>
         </td>
@@ -1991,24 +2084,35 @@ function renderizarTablaZonasConfig() {
 async function guardarConfigZona(e) {
   e.preventDefault();
   const zona = Number(document.getElementById('cfg-zona').value);
-  const rutas = Array.from(rutasSeleccionadasCfg).sort((a, b) => a - b);
-  const secciones = Array.from(seccionesSeleccionadasCfg).sort();
+  const detalle_rutas = Array.from(mapaRutasConfig.entries())
+    .map(([ruta, setSecs]) => ({
+      ruta: Number(ruta),
+      secciones: Array.from(setSecs).sort()
+    }))
+    .sort((a, b) => a.ruta - b.ruta);
 
-  if (rutas.length === 0 && secciones.length === 0) {
-    alert('Selecciona al menos una ruta o una sección para armar esta zona.');
+  if (detalle_rutas.length === 0) {
+    alert('Selecciona al menos una ruta para armar esta zona.');
+    return;
+  }
+
+  const sinSecciones = detalle_rutas.find(d => d.secciones.length === 0);
+  if (sinSecciones) {
+    seleccionarOAgregarRutaConfig(sinSecciones.ruta);
+    alert(`Asigna al menos una sección a la Ruta ${sinSecciones.ruta} antes de guardar.`);
     return;
   }
 
   const res = await fetch('/api/zonas-config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ zona, rutas, secciones })
+    body: JSON.stringify({ zona, detalle_rutas })
   });
 
   const data = await res.json();
   if (res.ok) {
     await cargarZonasConfig();
-    alert(`Zona ${zona} armada correctamente. Ya puedes descargar la plantilla Excel o continuar armando las demás zonas.`);
+    alert(`Zona ${zona} guardada correctamente con ${detalle_rutas.length} ruta(s). Ya puedes descargar su formato PDF rellenable.`);
   } else {
     alert(data.error || 'No se pudo guardar la configuración de la zona.');
   }
@@ -2023,9 +2127,9 @@ function editarConfigZona(zonaNum) {
 }
 
 function resetFormConfigZona() {
-  rutasSeleccionadasCfg.clear();
-  seccionesSeleccionadasCfg.clear();
-  renderizarChipsConfigZona();
+  mapaRutasConfig.clear();
+  rutaActivaConfig = null;
+  renderizarEditorConfigZona();
 }
 
 async function eliminarConfigZona(zonaNum) {
@@ -2037,113 +2141,225 @@ async function eliminarConfigZona(zonaNum) {
   }
 }
 
-function descargarPlantillaEstructura() {
-  const wb = XLSX.utils.book_new();
-  const filasPlantilla = [];
+// ==========================================
+// GENERADOR DE PDF RELLENABLE POR ZONA -> RUTA -> JEFE DE SECCIÓN
+// ==========================================
+function descargarPDFFormatoZonaActual() {
+  const zonaNum = Number(document.getElementById('cfg-zona')?.value || 1);
+  const detalleActual = Array.from(mapaRutasConfig.entries())
+    .map(([ruta, setSecs]) => ({
+      ruta: Number(ruta),
+      secciones: Array.from(setSecs).sort()
+    }))
+    .sort((a, b) => a.ruta - b.ruta);
 
-  if (cacheZonasConfig.length > 0) {
-    cacheZonasConfig.forEach(cfg => {
-      const zonaNum = Number(cfg.zona);
-      const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
-      const secciones = String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean);
-
-      // 1 fila para Coordinador de Zona
-      filasPlantilla.push({
-        Zona: zonaNum,
-        Ruta: '',
-        Cargo: 'Coordinador de Zona',
-        Secciones: secciones.join(', '),
-        Nombres: '',
-        Apellidos: '',
-        Telefono: '',
-        Correo: '',
-        Localidad: ''
-      });
-
-      // 1 fila por cada Ruta asignada a esa Zona
-      rutas.forEach(r => {
-        filasPlantilla.push({
-          Zona: zonaNum,
-          Ruta: r,
-          Cargo: 'Coordinador de Ruta',
-          Secciones: rutas.length === 1 ? secciones.join(', ') : '',
-          Nombres: '',
-          Apellidos: '',
-          Telefono: '',
-          Correo: '',
-          Localidad: ''
-        });
-      });
-
-      // 1 fila por cada Sección asignada a esa Zona
-      secciones.forEach(sec => {
-        filasPlantilla.push({
-          Zona: zonaNum,
-          Ruta: rutas.length === 1 ? rutas[0] : '',
-          Cargo: 'Coordinador de Sección',
-          Secciones: sec,
-          Nombres: '',
-          Apellidos: '',
-          Telefono: '',
-          Correo: '',
-          Localidad: ''
-        });
-      });
-    });
-
-    const resumenZonas = cacheZonasConfig.map(cfg => ({
-      Zona: cfg.zona,
-      Rutas_Asignadas: cfg.rutas || '',
-      Secciones_Asignadas: cfg.secciones || '',
-      Total_Secciones: String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean).length
-    }));
-
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filasPlantilla), 'Plantilla_Estructura');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumenZonas), 'Resumen_Zonas_Armadas');
-  } else {
-    filasPlantilla.push(
-      {
-        Zona: 1,
-        Ruta: '',
-        Cargo: 'Coordinador de Zona',
-        Secciones: '0609, 0610, 0611',
-        Nombres: '',
-        Apellidos: '',
-        Telefono: '',
-        Correo: '',
-        Localidad: ''
-      },
-      {
-        Zona: 1,
-        Ruta: 1,
-        Cargo: 'Coordinador de Ruta',
-        Secciones: '0609, 0610, 0611',
-        Nombres: '',
-        Apellidos: '',
-        Telefono: '',
-        Correo: '',
-        Localidad: ''
-      },
-      {
-        Zona: 1,
-        Ruta: 1,
-        Cargo: 'Coordinador de Sección',
-        Secciones: '0609',
-        Nombres: '',
-        Apellidos: '',
-        Telefono: '',
-        Correo: '',
-        Localidad: ''
-      }
-    );
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filasPlantilla), 'Plantilla_Estructura');
+  if (detalleActual.length > 0) {
+    generarPDFFormatosZonas([{ zona: zonaNum, detalle_rutas: detalleActual }], `Formato_Estructura_Zona_${zonaNum}.pdf`);
+    return;
   }
 
-  XLSX.writeFile(wb, 'Plantilla_Estructura_Principal_Cunduacan_2027.xlsx');
+  descargarPDFFormatoUnaZona(zonaNum);
+}
+
+function descargarPDFFormatoUnaZona(zonaNum) {
+  const cfg = cacheZonasConfig.find(c => Number(c.zona) === Number(zonaNum));
+  if (!cfg) {
+    alert(`La Zona ${zonaNum} aún no tiene rutas ni secciones asignadas.`);
+    return;
+  }
+  const detalle = parsearDetalleRutas(cfg);
+  generarPDFFormatosZonas([{ zona: Number(zonaNum), detalle_rutas: detalle }], `Formato_Estructura_Zona_${zonaNum}.pdf`);
+}
+
+function descargarPDFFormatoTodasZonas() {
+  if (cacheZonasConfig.length === 0) {
+    alert('Primero arma y guarda al menos una Zona con sus Rutas y Secciones.');
+    return;
+  }
+  const lista = cacheZonasConfig.map(cfg => ({
+    zona: Number(cfg.zona),
+    detalle_rutas: parsearDetalleRutas(cfg)
+  }));
+  generarPDFFormatosZonas(lista, 'Formato_Estructura_Todas_Las_Zonas_Cunduacan_2027.pdf');
+}
+
+function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
+    return;
+  }
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+  const margenX = 14;
+  const anchoUtil = doc.internal.pageSize.getWidth() - margenX * 2; // ~187.9 mm
+  const limiteInferior = 264;
+
+  function dibujarEncabezadoZona(y, zonaNum, esContinuacion = false) {
+    doc.setFillColor(59, 7, 100);
+    doc.roundedRect(margenX, y, anchoUtil, 13, 2, 2, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text(
+      esContinuacion ? `ZONA ${zonaNum} (Continuación)` : `ZONA ${zonaNum}`,
+      margenX + 5,
+      y + 8.5
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text('Cunduacán 2027 · Estructura Principal', margenX + anchoUtil - 5, y + 8.5, { align: 'right' });
+    return y + 16;
+  }
+
+  function dibujarBloqueFormulario(y, tituloCargo, detalleTerritorial, colorFondoHeader) {
+    const altoHeader = 6.8;
+    const altoFila = 8.2;
+    const altoTotal = altoHeader + altoFila * 3;
+
+    // Cabecera del cargo
+    doc.setFillColor(...colorFondoHeader);
+    doc.rect(margenX, y, anchoUtil, altoHeader, 'F');
+    doc.setDrawColor(140, 140, 150);
+    doc.setLineWidth(0.25);
+    doc.rect(margenX, y, anchoUtil, altoTotal, 'S');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.text(tituloCargo, margenX + 3.5, y + 4.7);
+
+    if (detalleTerritorial) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.text(detalleTerritorial, margenX + anchoUtil - 3.5, y + 4.7, { align: 'right' });
+    }
+
+    let yFila = y + altoHeader;
+    doc.setTextColor(75, 85, 99);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+
+    // Fila 1: NOMBRES (50%) | APELLIDOS (50%)
+    const mitad = anchoUtil / 2;
+    doc.rect(margenX, yFila, mitad, altoFila, 'S');
+    doc.rect(margenX + mitad, yFila, mitad, altoFila, 'S');
+    doc.text('NOMBRES:', margenX + 2.5, yFila + 3.1);
+    doc.text('APELLIDOS:', margenX + mitad + 2.5, yFila + 3.1);
+
+    // Fila 2: TELÉFONO (36%) | CORREO ELECTRÓNICO (64%)
+    yFila += altoFila;
+    const anchoTel = anchoUtil * 0.36;
+    const anchoCorreo = anchoUtil - anchoTel;
+    doc.rect(margenX, yFila, anchoTel, altoFila, 'S');
+    doc.rect(margenX + anchoTel, yFila, anchoCorreo, altoFila, 'S');
+    doc.text('TELÉFONO:', margenX + 2.5, yFila + 3.1);
+    doc.text('CORREO ELECTRÓNICO:', margenX + anchoTel + 2.5, yFila + 3.1);
+
+    // Fila 3: LOCALIDAD / DIRECCIÓN (72%) | FIRMA (28%)
+    yFila += altoFila;
+    const anchoLoc = anchoUtil * 0.72;
+    const anchoFirma = anchoUtil - anchoLoc;
+    doc.rect(margenX, yFila, anchoLoc, altoFila, 'S');
+    doc.rect(margenX + anchoLoc, yFila, anchoFirma, altoFila, 'S');
+    doc.text('LOCALIDAD / DIRECCIÓN:', margenX + 2.5, yFila + 3.1);
+    doc.text('FIRMA:', margenX + anchoLoc + 2.5, yFila + 3.1);
+
+    return y + altoTotal + 3.5;
+  }
+
+  listaZonas.forEach((zonaObj, idxZona) => {
+    if (idxZona > 0) doc.addPage();
+    let y = 12;
+
+    const totalRutas = zonaObj.detalle_rutas.length;
+    const todasSeccionesZona = Array.from(
+      new Set(zonaObj.detalle_rutas.flatMap(r => r.secciones))
+    ).sort();
+
+    // 1. Título de la Zona
+    y = dibujarEncabezadoZona(y, zonaObj.zona, false);
+
+    // 2. Formulario del Coordinador de Zona
+    const resumenZonaTxt = `Rutas: ${zonaObj.detalle_rutas.map(r => r.ruta).join(', ')}  |  Secciones (${todasSeccionesZona.length}): ${todasSeccionesZona.join(', ')}`;
+    y = dibujarBloqueFormulario(
+      y,
+      `COORDINADOR DE ZONA ${zonaObj.zona}`,
+      resumenZonaTxt.length > 78 ? `${totalRutas} Rutas · ${todasSeccionesZona.length} Secciones` : resumenZonaTxt,
+      [107, 33, 168]
+    );
+
+    // 3. Por cada Ruta de la Zona: Formulario de Coordinador de Ruta + debajo cada Jefe de Sección
+    zonaObj.detalle_rutas.forEach(rutaObj => {
+      // Necesitamos espacio al menos para la barra de Ruta + Formulario Coordinador de Ruta (~44 mm)
+      if (y + 44 > limiteInferior) {
+        doc.addPage();
+        y = dibujarEncabezadoZona(12, zonaObj.zona, true);
+      }
+
+      // Separador visual de Ruta
+      doc.setFillColor(243, 232, 255);
+      doc.rect(margenX, y, anchoUtil, 6.5, 'F');
+      doc.setDrawColor(126, 34, 206);
+      doc.setLineWidth(0.3);
+      doc.rect(margenX, y, anchoUtil, 6.5, 'S');
+      doc.setTextColor(59, 7, 100);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.text(
+        `RUTA ${rutaObj.ruta}  (Secciones: ${rutaObj.secciones.join(', ')})`,
+        margenX + 3.5,
+        y + 4.5
+      );
+      y += 8;
+
+      // Formulario Coordinador de Ruta
+      y = dibujarBloqueFormulario(
+        y,
+        `COORDINADOR DE RUTA ${rutaObj.ruta}`,
+        `Zona ${zonaObj.zona} · Secciones: ${rutaObj.secciones.join(', ')}`,
+        [126, 34, 206]
+      );
+
+      // Debajo de la Ruta: Formulario para cada Jefe de Sección
+      rutaObj.secciones.forEach(sec => {
+        if (y + 35 > limiteInferior) {
+          doc.addPage();
+          y = dibujarEncabezadoZona(12, zonaObj.zona, true);
+        }
+        y = dibujarBloqueFormulario(
+          y,
+          `JEFE DE SECCIÓN · SECCIÓN ${sec}`,
+          `Zona ${zonaObj.zona} · Ruta ${rutaObj.ruta}`,
+          [75, 85, 99]
+        );
+      });
+
+      y += 2;
+    });
+  });
+
+  // Pie de página en todas las hojas
+  const totalPaginas = doc.internal.getNumberOfPages();
+  const altoPagina = doc.internal.pageSize.getHeight();
+  const anchoPagina = doc.internal.pageSize.getWidth();
+  for (let p = 1; p <= totalPaginas; p++) {
+    doc.setPage(p);
+    doc.setFontSize(8);
+    doc.setTextColor(107, 114, 128);
+    doc.text(
+      `Organización Territorial Cunduacán 2027 · Formato de Estructura · Página ${p} de ${totalPaginas}`,
+      anchoPagina - margenX,
+      altoPagina - 7,
+      { align: 'right' }
+    );
+  }
+
+  doc.save(nombreArchivo);
 }
 
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL (20 ZONAS, 37 RUTAS, 60 SECCIONES)
+// 4B. ESTRUCTURA PRINCIPAL (REGISTRO DE INTEGRANTES)
 // ==========================================
 function alCambiarRolEstructura() {
   const rol = document.getElementById('est-rol').value;
@@ -2156,42 +2372,65 @@ function alCambiarRolEstructura() {
     grupoRuta.classList.remove('oculto');
     inputRuta.required = true;
   }
+  actualizarBotonConfigEnEstructura();
   renderizarChipsSeccionesEstructura();
 }
 
-function alCambiarZonaEstructura() {
-  actualizarBotonConfigZonaEnEstructura();
+function alCambiarZonaORutaEstructura() {
+  actualizarBotonConfigEnEstructura();
 }
 
-function actualizarBotonConfigZonaEnEstructura() {
+function actualizarBotonConfigEnEstructura() {
   const btn = document.getElementById('btn-aplicar-config-zona');
   const selZona = document.getElementById('est-zona');
+  const selRuta = document.getElementById('est-ruta');
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
   if (!btn || !selZona) return;
 
   const zonaNum = Number(selZona.value);
   const cfg = cacheZonasConfig.find(c => Number(c.zona) === zonaNum);
-  const tieneSecciones = cfg && String(cfg.secciones || '').trim().length > 0;
-
-  if (tieneSecciones) {
-    btn.textContent = `⚡ Cargar secciones de Zona ${zonaNum}`;
-    btn.classList.remove('oculto');
-  } else {
+  if (!cfg) {
     btn.classList.add('oculto');
+    return;
   }
+
+  const detalle = parsearDetalleRutas(cfg);
+  if (rol === 'Coordinador de Zona') {
+    const todasSecs = Array.from(new Set(detalle.flatMap(d => d.secciones)));
+    if (todasSecs.length > 0) {
+      btn.textContent = `⚡ Cargar ${todasSecs.length} secciones de Zona ${zonaNum}`;
+      btn.classList.remove('oculto');
+      return;
+    }
+  } else if (selRuta) {
+    const rutaNum = Number(selRuta.value);
+    const rutaObj = detalle.find(d => d.ruta === rutaNum);
+    if (rutaObj && rutaObj.secciones.length > 0) {
+      btn.textContent = `⚡ Cargar secciones de Ruta ${rutaNum} (${rutaObj.secciones.join(', ')})`;
+      btn.classList.remove('oculto');
+      return;
+    }
+  }
+
+  btn.classList.add('oculto');
 }
 
 function aplicarConfigZonaAFormulario() {
   const zonaNum = Number(document.getElementById('est-zona')?.value || 1);
+  const rutaNum = Number(document.getElementById('est-ruta')?.value || 1);
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+
   const cfg = cacheZonasConfig.find(c => Number(c.zona) === zonaNum);
   if (!cfg) return;
 
-  const secciones = String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean);
-  secciones.forEach(sec => seccionesSeleccionadasEst.add(sec));
-
-  const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
-  if (rutas.length === 1) {
-    const selRuta = document.getElementById('est-ruta');
-    if (selRuta) selRuta.value = String(rutas[0]);
+  const detalle = parsearDetalleRutas(cfg);
+  if (rol === 'Coordinador de Zona') {
+    detalle.flatMap(d => d.secciones).forEach(sec => seccionesSeleccionadasEst.add(sec));
+  } else {
+    const rutaObj = detalle.find(d => d.ruta === rutaNum);
+    if (rutaObj) {
+      rutaObj.secciones.forEach(sec => seccionesSeleccionadasEst.add(sec));
+    }
   }
 
   renderizarChipsSeccionesEstructura();
@@ -2207,7 +2446,11 @@ function renderizarChipsSeccionesEstructura() {
   const ocupadasPorRol = new Set();
   cacheEstructura.forEach(item => {
     if (editId && String(item.id) === String(editId)) return;
-    if (item.rol === rolActual && item.seccion) {
+    const mismoRol =
+      item.rol === rolActual ||
+      ((rolActual === 'Jefe de Sección' || rolActual === 'Coordinador de Sección') &&
+       (item.rol === 'Jefe de Sección' || item.rol === 'Coordinador de Sección'));
+    if (mismoRol && item.seccion) {
       String(item.seccion).split(',').forEach(s => ocupadasPorRol.add(s.trim()));
     }
   });
@@ -2251,7 +2494,13 @@ function obtenerEstructuraFiltrada() {
 
   return cacheEstructura.filter(e => {
     if (fZona && String(e.zona) !== fZona) return false;
-    if (fRol && e.rol !== fRol) return false;
+    if (fRol) {
+      if (fRol === 'Jefe de Sección') {
+        if (e.rol !== 'Jefe de Sección' && e.rol !== 'Coordinador de Sección') return false;
+      } else if (e.rol !== fRol) {
+        return false;
+      }
+    }
     if (fBusq && !`${e.nombres} ${e.apellidos} ${e.correo || ''} ${e.seccion} ${e.localidad}`.toUpperCase().includes(fBusq)) return false;
     return true;
   });
@@ -2350,11 +2599,12 @@ function editarEstructura(id) {
   const e = cacheEstructura.find(item => item.id === id);
   if (!e) return;
   document.getElementById('est-id').value = e.id;
-  document.getElementById('est-rol').value = e.rol;
+  document.getElementById('est-rol').value =
+    e.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : e.rol;
   alCambiarRolEstructura();
   document.getElementById('est-zona').value = e.zona;
-  actualizarBotonConfigZonaEnEstructura();
   if (e.ruta) document.getElementById('est-ruta').value = e.ruta;
+  actualizarBotonConfigEnEstructura();
   document.getElementById('est-nombres').value = e.nombres;
   document.getElementById('est-apellidos').value = e.apellidos;
   document.getElementById('est-telefono').value = e.telefono || '';
@@ -2376,7 +2626,7 @@ function resetFormEstructura() {
   document.getElementById('est-id').value = '';
   seccionesSeleccionadasEst.clear();
   alCambiarRolEstructura();
-  actualizarBotonConfigZonaEnEstructura();
+  actualizarBotonConfigEnEstructura();
   document.getElementById('titulo-form-est').textContent = 'Registrar Integrante en Estructura Principal';
   document.getElementById('btn-cancelar-est').classList.add('oculto');
   document.getElementById('estado-ine-estructura').classList.add('oculto');
@@ -2402,7 +2652,7 @@ async function importarExcelEstructura(e) {
   const registros = filas.map(f => ({
     zona: f.Zona || f.zona || f.ZONA,
     ruta: f.Ruta || f.ruta || f.RUTA || null,
-    rol: f.Cargo || f.cargo || f.CARGO || f.Rol || f.rol || 'Coordinador de Sección',
+    rol: f.Cargo || f.cargo || f.CARGO || f.Rol || f.rol || 'Jefe de Sección',
     secciones: f.Secciones || f.secciones || f.SECCIONES || f.Seccion || f.seccion || '',
     nombres: f.Nombres || f.nombres || f.NOMBRES || '',
     apellidos: f.Apellidos || f.apellidos || f.APELLIDOS || '',
@@ -2421,24 +2671,6 @@ async function importarExcelEstructura(e) {
   e.target.value = '';
   await cargarEstructura();
   renderizarAvances();
-}
-
-function exportarExcelEstructura() {
-  const datos = obtenerEstructuraFiltrada().map(e => ({
-    Zona: e.zona,
-    Ruta: e.ruta || '',
-    Cargo: e.rol,
-    Secciones: e.seccion,
-    Nombres: e.nombres,
-    Apellidos: e.apellidos,
-    Telefono: e.telefono || '',
-    Correo: e.correo || '',
-    Localidad: e.localidad || ''
-  }));
-  const ws = XLSX.utils.json_to_sheet(datos);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Estructura_2027');
-  XLSX.writeFile(wb, 'Estructura_Principal_Cunduacan_2027.xlsx');
 }
 
 function exportarPDFEstructura() {
