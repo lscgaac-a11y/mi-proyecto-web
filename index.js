@@ -175,6 +175,7 @@ async function inicializarBD() {
       zona INTEGER NOT NULL,
       ruta INTEGER,
       seccion TEXT NOT NULL,
+      seccion_ine VARCHAR(10),
       apellido_paterno VARCHAR(120),
       apellido_materno VARCHAR(120),
       nombres VARCHAR(150) NOT NULL,
@@ -189,6 +190,7 @@ async function inicializarBD() {
     );
 
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS folio VARCHAR(40);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS seccion_ine VARCHAR(10);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_paterno VARCHAR(120);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_materno VARCHAR(120);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS fecha_nacimiento VARCHAR(20);
@@ -830,6 +832,7 @@ app.post('/api/estructura', async (req, res) => {
       zona,
       ruta,
       secciones,
+      seccion_ine,
       apellido_paterno,
       apellido_materno,
       nombres,
@@ -856,15 +859,16 @@ app.post('/api/estructura', async (req, res) => {
 
     const inserted = await pool.query(
       `INSERT INTO estructura (
-        rol, zona, ruta, seccion, apellido_paterno, apellido_materno, nombres, apellidos,
+        rol, zona, ruta, seccion, seccion_ine, apellido_paterno, apellido_materno, nombres, apellidos,
         fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
       RETURNING *`,
       [
         rol,
         Number(zona),
         ruta ? Number(ruta) : null,
         seccionesTexto,
+        normalizarSeccion(seccion_ine),
         apPaterno,
         apMaterno,
         nombresNorm,
@@ -899,6 +903,7 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
       zona,
       ruta,
       secciones,
+      seccion_ine,
       apellido_paterno,
       apellido_materno,
       nombres,
@@ -932,17 +937,18 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         zona = $3,
         ruta = $4,
         seccion = $5,
-        apellido_paterno = $6,
-        apellido_materno = $7,
-        nombres = $8,
-        apellidos = $9,
-        fecha_nacimiento = $10,
-        telefono = $11,
-        correo = $12,
-        localidad = $13,
-        municipio = $14,
-        codigo_postal = $15
-      WHERE id = $16
+        seccion_ine = $6,
+        apellido_paterno = $7,
+        apellido_materno = $8,
+        nombres = $9,
+        apellidos = $10,
+        fecha_nacimiento = $11,
+        telefono = $12,
+        correo = $13,
+        localidad = $14,
+        municipio = $15,
+        codigo_postal = $16
+      WHERE id = $17
       RETURNING *`,
       [
         folioActual,
@@ -950,6 +956,7 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         Number(zona),
         ruta ? Number(ruta) : null,
         seccionesTexto,
+        normalizarSeccion(seccion_ine),
         apPaterno,
         apMaterno,
         nombresNorm,
@@ -993,15 +1000,16 @@ app.post('/api/estructura/importar', async (req, res) => {
 
       const ins = await pool.query(
         `INSERT INTO estructura (
-          rol, zona, ruta, seccion, apellido_paterno, apellido_materno, nombres, apellidos,
+          rol, zona, ruta, seccion, seccion_ine, apellido_paterno, apellido_materno, nombres, apellidos,
           fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         RETURNING id`,
         [
           rolFinal,
           zonaNum,
           rutaNum,
           seccionesTexto,
+          normalizarSeccion(r.seccion_ine),
           apPaterno,
           apMaterno,
           nombresNorm,
