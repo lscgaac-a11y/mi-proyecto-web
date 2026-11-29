@@ -2877,7 +2877,7 @@ function renderizarEstructura() {
         <td><span class="badge badge-morado">${e.rol}</span></td>
         <td><strong>INE:</strong> ${secIne}<br><small style="color:#6b7280;"><strong>Asig:</strong> ${e.seccion || '-'}</small></td>
         <td><strong>${e.nombres} ${e.apellidos}</strong></td>
-        <td>${e.telefono || '-'}<br><small style="color:#6b7280;">${e.localidad || ''}</small></td>
+        <td>${e.telefono || '-'}<br><small style="color:#6b7280;">${e.correo || e.localidad || ''}</small></td>
         <td>${sup.nombre}<br><small style="color:#6b7280;">${sup.cargo}</small></td>
         <td class="no-print">
           <button type="button" class="btn btn-sm btn-verde" onclick="descargarCedulaPDFPorId(${e.id})" title="Descargar Cédula PDF">📄 Cédula</button>
@@ -3069,7 +3069,7 @@ async function generarCedulaActivismoPDF(reg) {
   doc.setTextColor(234, 88, 12);
   doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 6.8, { align: 'right' });
 
-  // 3. SECCIÓN I: DATOS PERSONALES
+  // 3. SECCIÓN I: DATOS PERSONALES DEL INTEGRANTE
   y += 14.5;
   doc.setFillColor(59, 7, 100);
   doc.rect(margenX, y, anchoUtil, 7.5, 'F');
@@ -3086,6 +3086,7 @@ async function generarCedulaActivismoPDF(reg) {
   const tercio = anchoUtil / 3;
   const altoCelda = 12;
 
+  // Fila 1: Apellido Paterno / Apellido Materno / Nombre(s)
   doc.rect(margenX, y, tercio, altoCelda, 'S');
   doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
   doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'S');
@@ -3104,22 +3105,29 @@ async function generarCedulaActivismoPDF(reg) {
   doc.text(reg.apellido_materno || '-', margenX + tercio + 2.5, y + 9.2);
   doc.text(reg.nombres || '-', margenX + tercio * 2 + 2.5, y + 9.2);
 
+  // Fila 2: Fecha de Nacimiento / Teléfono de Contacto / Correo Electrónico
   y += altoCelda;
-  const mitad = anchoUtil / 2;
-  doc.rect(margenX, y, mitad, altoCelda, 'S');
-  doc.rect(margenX + mitad, y, mitad, altoCelda, 'S');
+  doc.rect(margenX, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
+  doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'S');
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.2);
   doc.text('FECHA DE NACIMIENTO:', margenX + 2.5, y + 3.8);
-  doc.text('TELÉFONO DE CONTACTO:', margenX + mitad + 2.5, y + 3.8);
+  doc.text('TELÉFONO DE CONTACTO:', margenX + tercio + 2.5, y + 3.8);
+  doc.text('CORREO ELECTRÓNICO:', margenX + tercio * 2 + 2.5, y + 3.8);
 
   doc.setTextColor(31, 41, 55);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(9.2);
   doc.text(reg.fecha_nacimiento || '-', margenX + 2.5, y + 9.2);
-  doc.text(reg.telefono || '-', margenX + mitad + 2.5, y + 9.2);
+  doc.text(reg.telefono || '-', margenX + tercio + 2.5, y + 9.2);
+
+  const correoTexto = String(reg.correo || '').trim() || '-';
+  doc.setFontSize(correoTexto.length > 26 ? 7.6 : 8.8);
+  const correoLineas = doc.splitTextToSize(correoTexto, tercio - 4);
+  doc.text(correoLineas[0] || '-', margenX + tercio * 2 + 2.5, y + 9.2);
 
   // 4. SECCIÓN II: DATOS DE UBICACIÓN, ELECTORALES Y ADSCRIPCIÓN TERRITORIAL
   y += altoCelda + 4.5;
@@ -3168,6 +3176,7 @@ async function generarCedulaActivismoPDF(reg) {
   doc.text(seccionINE, margenX + tercio * 2 + 2.5, y + 9.2);
 
   // Fila Rol en la Estructura + Adscripción Territorial condicional según el rol (Zona, Ruta o Sección asignada)
+  const mitad = anchoUtil / 2;
   y += altoCelda;
   doc.setFillColor(250, 247, 255);
   doc.rect(margenX, y, mitad, altoCelda, 'FD');
