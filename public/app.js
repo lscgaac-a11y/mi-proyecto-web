@@ -588,10 +588,14 @@ function navegarA(idSeccion, titulo) {
       Promise.all([cargarPromotores(), cargarSimpatizantes()]);
     }
   }
-  if (idSeccion === 'sec-estructura') {
+  if (idSeccion === 'sec-armado-zonas') {
     actualizarVistaPreviaLogos();
-    Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
+    cargarZonasConfig().then(() => {
       alCambiarZonaConfig();
+    });
+  }
+  if (idSeccion === 'sec-estructura') {
+    Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
       renderizarChipsSeccionesEstructura();
       actualizarBotonConfigEnEstructura();
       actualizarEnlaceSuperiorEstructura();
@@ -633,11 +637,9 @@ function configurarProteccionAutofillEstructura() {
 
     el.addEventListener('input', (e) => {
       if (!snapshotEscaneoEstructura) return;
-      // Si el usuario teclea manualmente (inputType definido), actualizar snapshot
       if (e.inputType) {
         snapshotEscaneoEstructura[clave] = el.value;
       } else if (snapshotEscaneoEstructura[clave]) {
-        // Si el navegador intentó sobreescribir con autofill al tocar teléfono/correo, restaurar el dato de la INE
         el.value = snapshotEscaneoEstructura[clave];
       }
     });

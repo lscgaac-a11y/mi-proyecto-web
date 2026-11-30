@@ -89,8 +89,11 @@
         <button type="button" class="menu-item" data-vista="sec-promotores" onclick="navegarA('sec-promotores', 'Promotores')">
           📣 Promotores
         </button>
-        <button type="button" class="menu-item" data-vista="sec-estructura" onclick="navegarA('sec-estructura', 'Estructura Principal')">
-          🏛️ Estructura Principal
+        <button type="button" class="menu-item" data-vista="sec-armado-zonas" onclick="navegarA('sec-armado-zonas', 'Armado de Zonas y Rutas')">
+          🗺️ Armado de Zonas
+        </button>
+        <button type="button" class="menu-item" data-vista="sec-estructura" onclick="navegarA('sec-estructura', 'Registro de Integrantes · Estructura')">
+          🏛️ Registro de Integrantes
         </button>
         <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios y Equipo')">
           🔐 Usuarios y Equipo
@@ -451,28 +454,9 @@
       </section>
 
       <!-- ==========================================
-           5. ESTRUCTURA PRINCIPAL (20 ZONAS, 37 RUTAS, 60 SECCIONES)
+           5A. ARMADO DE ZONAS Y RUTAS (20 ZONAS, 37 RUTAS, 60 SECCIONES)
            ========================================== -->
-      <section id="sec-estructura" class="vista-seccion oculto">
-        <div class="grid-kpi">
-          <div class="kpi-card">
-            <span class="kpi-label">Zonas Cubiertas</span>
-            <span id="est-kpi-zonas" class="kpi-valor">0 / 20</span>
-            <div class="progreso-wrap"><div id="est-barra-zonas" class="progreso-barra" style="width:0%;"></div></div>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Rutas Cubiertas</span>
-            <span id="est-kpi-rutas" class="kpi-valor">0 / 37</span>
-            <div class="progreso-wrap"><div id="est-barra-rutas" class="progreso-barra" style="width:0%;"></div></div>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Secciones Cubiertas</span>
-            <span id="est-kpi-secciones" class="kpi-valor verde">0 / 60</span>
-            <div class="progreso-wrap"><div id="est-barra-secciones" class="progreso-barra verde" style="width:0%;"></div></div>
-          </div>
-        </div>
-
-        <!-- ARMAR ZONAS Y RUTAS + LOGOS Y TEXTOS PARA CÉDULA PDF -->
+      <section id="sec-armado-zonas" class="vista-seccion oculto">
         <div class="card">
           <div class="card-header-flex">
             <h3>🗺️ Armar Zonas y Rutas (Asignar Secciones por Ruta)</h3>
@@ -558,6 +542,29 @@
               </thead>
               <tbody id="tabla-zonas-config-body"></tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
+           5B. REGISTRO DE INTEGRANTES EN ESTRUCTURA PRINCIPAL
+           ========================================== -->
+      <section id="sec-estructura" class="vista-seccion oculto">
+        <div class="grid-kpi">
+          <div class="kpi-card">
+            <span class="kpi-label">Zonas Cubiertas</span>
+            <span id="est-kpi-zonas" class="kpi-valor">0 / 20</span>
+            <div class="progreso-wrap"><div id="est-barra-zonas" class="progreso-barra" style="width:0%;"></div></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Rutas Cubiertas</span>
+            <span id="est-kpi-rutas" class="kpi-valor">0 / 37</span>
+            <div class="progreso-wrap"><div id="est-barra-rutas" class="progreso-barra" style="width:0%;"></div></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Secciones Cubiertas</span>
+            <span id="est-kpi-secciones" class="kpi-valor verde">0 / 60</span>
+            <div class="progreso-wrap"><div id="est-barra-secciones" class="progreso-barra verde" style="width:0%;"></div></div>
           </div>
         </div>
 
