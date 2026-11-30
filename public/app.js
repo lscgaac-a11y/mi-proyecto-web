@@ -450,7 +450,6 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
   doc.setFillColor(59, 7, 100);
   doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
-  // Logo del partido colocado del lado izquierdo
   const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
   if (dimPar) {
     doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
@@ -535,14 +534,30 @@ function poblarCatalogosIniciales() {
   }
 
   const filtroZona = document.getElementById('filtro-est-zona');
-  const cfgZona = document.getElementById('cfg-zona');
   for (let z = 1; z <= 20; z++) {
     if (filtroZona) filtroZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
-    if (cfgZona) cfgZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
   }
 
+  poblarSelectorZonasConfig();
   renderizarEditorConfigZona();
   alCambiarRolEstructura();
+}
+
+function poblarSelectorZonasConfig() {
+  const cfgZona = document.getElementById('cfg-zona');
+  if (!cfgZona) return;
+  const valorPrevio = cfgZona.value || '1';
+  const armadasMap = new Map(cacheZonasConfig.map(c => [Number(c.zona), parsearDetalleRutas(c)]));
+
+  cfgZona.innerHTML = '';
+  for (let z = 1; z <= 20; z++) {
+    const detalle = armadasMap.get(z);
+    const etiqueta = detalle
+      ? `Zona ${z} (Armada · ${detalle.length} ruta${detalle.length === 1 ? '' : 's'})`
+      : `Zona ${z} (Disponible)`;
+    cfgZona.innerHTML += `<option value="${z}">${etiqueta}</option>`;
+  }
+  if (valorPrevio) cfgZona.value = valorPrevio;
 }
 
 // ==========================================
@@ -1436,7 +1451,6 @@ async function exportarPDFAvancePromotores() {
   doc.setFillColor(59, 7, 100);
   doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
-  // Logo del partido a la izquierda
   const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
   if (dimPar) {
     doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
@@ -2180,12 +2194,13 @@ async function importarExcelPromotores(e) {
 }
 
 // ==========================================
-// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS
+// 4A. CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS (CON BLOQUEO ANTI-DUPLICADOS)
 // ==========================================
 async function cargarZonasConfig() {
   const res = await fetch('/api/zonas-config');
   if (res.ok) {
     cacheZonasConfig = await res.json();
+    poblarSelectorZonasConfig();
     renderizarTablaZonasConfig();
     renderizarEditorConfigZona();
     const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
@@ -2195,6 +2210,24 @@ async function cargarZonasConfig() {
       poblarZonasDisponiblesEstructura(true);
     }
   }
+}
+
+function obtenerOcupacionOtrasZonas(zonaActual) {
+  const rutasOtrasZonas = new Map();
+  const seccionesOtrasZonas = new Map();
+
+  cacheZonasConfig.forEach(cfg => {
+    if (Number(cfg.zona) === Number(zonaActual)) return;
+    const detalle = parsearDetalleRutas(cfg);
+    detalle.forEach(item => {
+      rutasOtrasZonas.set(Number(item.ruta), cfg.zona);
+      item.secciones.forEach(sec => {
+        seccionesOtrasZonas.set(sec, `Zona ${cfg.zona} · Ruta ${item.ruta}`);
+      });
+    });
+  });
+
+  return { rutasOtrasZonas, seccionesOtrasZonas };
 }
 
 function alCambiarZonaConfig() {
@@ -2218,6 +2251,14 @@ function alCambiarZonaConfig() {
 }
 
 function seleccionarOAgregarRutaConfig(rutaNum) {
+  const zonaActual = Number(document.getElementById('cfg-zona')?.value || 1);
+  const { rutasOtrasZonas } = obtenerOcupacionOtrasZonas(zonaActual);
+
+  if (!mapaRutasConfig.has(rutaNum) && rutasOtrasZonas.has(Number(rutaNum))) {
+    alert(`La Ruta ${rutaNum} ya está asignada a la Zona ${rutasOtrasZonas.get(Number(rutaNum))} y no se puede volver a asignar.`);
+    return;
+  }
+
   if (!mapaRutasConfig.has(rutaNum)) {
     mapaRutasConfig.set(rutaNum, new Set());
   }
@@ -2235,6 +2276,27 @@ function quitarRutaActivaDeZona() {
 
 function toggleChipSeccionRutaConfig(sec) {
   if (!rutaActivaConfig || !mapaRutasConfig.has(rutaActivaConfig)) return;
+
+  const zonaActual = Number(document.getElementById('cfg-zona')?.value || 1);
+  const { seccionesOtrasZonas } = obtenerOcupacionOtrasZonas(zonaActual);
+
+  if (seccionesOtrasZonas.has(sec)) {
+    alert(`La sección ${sec} ya está asignada a ${seccionesOtrasZonas.get(sec)} y no se puede volver a asignar.`);
+    return;
+  }
+
+  let otraRutaAqui = null;
+  mapaRutasConfig.forEach((setSecs, rNum) => {
+    if (rNum !== rutaActivaConfig && setSecs.has(sec)) {
+      otraRutaAqui = rNum;
+    }
+  });
+
+  if (otraRutaAqui) {
+    alert(`La sección ${sec} ya está asignada a la Ruta ${otraRutaAqui} de esta misma zona.`);
+    return;
+  }
+
   const setSecs = mapaRutasConfig.get(rutaActivaConfig);
   if (setSecs.has(sec)) {
     setSecs.delete(sec);
@@ -2252,20 +2314,7 @@ function renderizarEditorConfigZona() {
   if (!gridRutas || !bloqueRutaActiva || !gridSecciones || !resumenBox) return;
 
   const zonaActual = Number(document.getElementById('cfg-zona')?.value || 1);
-
-  const rutasOtrasZonas = new Map();
-  const seccionesOtrasZonas = new Map();
-
-  cacheZonasConfig.forEach(cfg => {
-    if (Number(cfg.zona) === zonaActual) return;
-    const detalle = parsearDetalleRutas(cfg);
-    detalle.forEach(item => {
-      rutasOtrasZonas.set(item.ruta, cfg.zona);
-      item.secciones.forEach(sec => {
-        seccionesOtrasZonas.set(sec, `Zona ${cfg.zona} · Ruta ${item.ruta}`);
-      });
-    });
-  });
+  const { rutasOtrasZonas, seccionesOtrasZonas } = obtenerOcupacionOtrasZonas(zonaActual);
 
   const seccionesOtrasRutasMismaZona = new Map();
   mapaRutasConfig.forEach((setSecs, rNum) => {
@@ -2279,24 +2328,32 @@ function renderizarEditorConfigZona() {
     const enZona = mapaRutasConfig.has(r);
     const esActiva = rutaActivaConfig === r;
     const zonaDuena = rutasOtrasZonas.get(r);
+    const bloqueada = !enZona && Boolean(zonaDuena);
+
     const clases = [
       'chip-seccion',
       enZona ? 'seleccionada' : '',
       esActiva ? 'ruta-en-edicion' : '',
-      !enZona && zonaDuena ? 'ocupada' : ''
+      bloqueada ? 'ocupada' : ''
     ].filter(Boolean).join(' ');
 
     const countSecs = enZona ? mapaRutasConfig.get(r).size : 0;
-    const etiqueta = enZona ? `R-${r} (${countSecs})` : `R-${r}`;
+    const etiqueta = bloqueada
+      ? `🔒 R-${r}`
+      : (enZona ? `R-${r} (${countSecs})` : `R-${r}`);
+
     const titulo = esActiva
       ? `Editando secciones de Ruta ${r}`
       : enZona
         ? `Clic para editar secciones de Ruta ${r}`
-        : zonaDuena
-          ? `Asignada a Zona ${zonaDuena}`
+        : bloqueada
+          ? `Bloqueada: ya asignada a Zona ${zonaDuena}`
           : `Agregar Ruta ${r} a Zona ${zonaActual}`;
 
-    return `<div class="${clases}" title="${titulo}" onclick="seleccionarOAgregarRutaConfig(${r})">${etiqueta}</div>`;
+    const estiloExtra = bloqueada ? 'style="opacity:0.48; cursor:not-allowed;"' : '';
+    const accionClick = bloqueada ? '' : `onclick="seleccionarOAgregarRutaConfig(${r})"`;
+
+    return `<div class="${clases}" ${estiloExtra} title="${titulo}" ${accionClick}>${etiqueta}</div>`;
   }).join('');
 
   if (rutaActivaConfig && mapaRutasConfig.has(rutaActivaConfig)) {
@@ -2314,23 +2371,27 @@ function renderizarEditorConfigZona() {
       const sel = secsDeEstaRuta.has(sec);
       const otraRutaAqui = seccionesOtrasRutasMismaZona.get(sec);
       const otraZona = seccionesOtrasZonas.get(sec);
-      const ocupada = !sel && (otraRutaAqui || otraZona);
+      const bloqueada = !sel && Boolean(otraRutaAqui || otraZona);
 
       const clases = [
         'chip-seccion',
         sel ? 'seleccionada' : '',
-        ocupada ? 'ocupada' : ''
+        bloqueada ? 'ocupada' : ''
       ].filter(Boolean).join(' ');
 
+      const etiqueta = bloqueada ? `🔒 ${sec}` : sec;
       const titulo = sel
         ? `Sección ${sec} asignada a Ruta ${rutaActivaConfig}`
         : otraRutaAqui
-          ? `Asignada a Ruta ${otraRutaAqui} de esta misma Zona`
+          ? `Bloqueada: ya asignada a Ruta ${otraRutaAqui} de esta misma Zona`
           : otraZona
-            ? `Asignada a ${otraZona}`
+            ? `Bloqueada: ya asignada a ${otraZona}`
             : `Asignar Sección ${sec} a Ruta ${rutaActivaConfig}`;
 
-      return `<div class="${clases}" title="${titulo}" onclick="toggleChipSeccionRutaConfig('${sec}')">${sec}</div>`;
+      const estiloExtra = bloqueada ? 'style="opacity:0.48; cursor:not-allowed;"' : '';
+      const accionClick = bloqueada ? '' : `onclick="toggleChipSeccionRutaConfig('${sec}')"`;
+
+      return `<div class="${clases}" ${estiloExtra} title="${titulo}" ${accionClick}>${etiqueta}</div>`;
     }).join('');
   } else {
     bloqueRutaActiva.classList.add('oculto');
@@ -2338,7 +2399,7 @@ function renderizarEditorConfigZona() {
 
   const rutasOrdenadas = Array.from(mapaRutasConfig.keys()).sort((a, b) => a - b);
   if (rutasOrdenadas.length === 0) {
-    resumenBox.innerHTML = `<span style="color:#6b7280;">Selecciona al menos una ruta arriba para asignarle sus secciones.</span>`;
+    resumenBox.innerHTML = `<span style="color:#6b7280;">Selecciona al menos una ruta disponible arriba para asignarle sus secciones.</span>`;
   } else {
     resumenBox.innerHTML = rutasOrdenadas.map(r => {
       const secs = Array.from(mapaRutasConfig.get(r) || []).sort();
@@ -2421,6 +2482,7 @@ async function guardarConfigZona(e) {
   const data = await res.json();
   if (res.ok) {
     await cargarZonasConfig();
+    alCambiarZonaConfig();
     alert(`Zona ${zona} guardada correctamente con ${detalle_rutas.length} ruta(s).`);
   } else {
     alert(data.error || 'No se pudo guardar la configuración de la zona.');
@@ -2515,7 +2577,6 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     doc.setFillColor(59, 7, 100);
     doc.rect(margenX, y + altoBanner - 1.5, anchoUtil, 1.5, 'F');
 
-    // Logo del partido colocado del lado izquierdo
     const dimPar = calcularDimensionesLogo(logos.partido, 36, 13);
     if (dimPar) {
       doc.addImage(logos.partido.dataUrl, 'PNG', margenX + 3, y + (altoBanner - 1.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
@@ -2674,7 +2735,7 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
 }
 
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL: REGIONAL, ZONA, RUTA, SECCIÓN Y CÉDULA PDF
+// 4B. ESTRUCTURA PRINCIPAL: BLOQUEO ANTI-DUPLICADOS POR ROL, ZONA, RUTA Y SECCIÓN
 // ==========================================
 function obtenerZonasOcupadasPorRegional(editId) {
   const ocupadas = new Set();
@@ -2722,7 +2783,7 @@ function renderizarChipsZonasRegional() {
   if (disponibles.length === 0) {
     grid.innerHTML = `
       <div style="grid-column: 1 / -1; color: #b45309; font-size: 0.85rem; font-weight: 600; padding: 4px;">
-        No hay zonas armadas disponibles para asignar a un nuevo Coordinador Regional.
+        No hay zonas armadas disponibles (todas las zonas armadas ya tienen Coordinador Regional).
       </div>
     `;
   } else {
@@ -2743,6 +2804,10 @@ function renderizarChipsZonasRegional() {
 
 function toggleChipZonaRegional(zonaNum) {
   const z = Number(zonaNum);
+  const editId = document.getElementById('est-id')?.value || '';
+  const setDisp = new Set(obtenerZonasDisponiblesParaRegional(editId).map(c => Number(c.zona)));
+  if (!setDisp.has(z)) return;
+
   if (zonasRegionalSeleccionadasEst.has(z)) {
     zonasRegionalSeleccionadasEst.delete(z);
   } else {
@@ -2790,7 +2855,6 @@ function obtenerRutasDisponiblesEnZona(zonaNum, rolActual, editId) {
       cacheEstructura
         .filter(e =>
           e.rol === 'Coordinador de Ruta' &&
-          Number(e.zona) === Number(zonaNum) &&
           (!editId || String(e.id) !== String(editId))
         )
         .map(e => Number(e.ruta))
@@ -3216,6 +3280,9 @@ function renderizarChipsSeccionesEstructura() {
 }
 
 function toggleChipSeccion(sec) {
+  const setDisponibles = new Set(obtenerSeccionesDisponiblesActuales());
+  if (!setDisponibles.has(sec)) return;
+
   if (seccionesSeleccionadasEst.has(sec)) {
     seccionesSeleccionadasEst.delete(sec);
   } else {
@@ -3357,9 +3424,14 @@ async function enviarRegistroEstructura() {
   let secciones = [];
 
   if (rol === 'Coordinador Regional') {
-    zonasArr = Array.from(zonasRegionalSeleccionadasEst).map(Number).sort((a, b) => a - b);
+    const dispZonasSet = new Set(obtenerZonasDisponiblesParaRegional(id).map(c => Number(c.zona)));
+    zonasArr = Array.from(zonasRegionalSeleccionadasEst)
+      .map(Number)
+      .filter(z => dispZonasSet.has(z))
+      .sort((a, b) => a - b);
+
     if (zonasArr.length === 0) {
-      alert('Selecciona al menos una Zona armada para el Coordinador Regional.');
+      alert('Selecciona al menos una Zona armada disponible para el Coordinador Regional.');
       return null;
     }
     zonaPrincipal = zonasArr[0];
@@ -3555,7 +3627,6 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   doc.setFillColor(249, 115, 22);
   doc.rect(margenX + anchoUtil / 2, y + altoHeaderBox - 2.2, anchoUtil / 2, 2.2, 'F');
 
-  // Logo del partido colocado en el extremo izquierdo
   const dimPar = calcularDimensionesLogo(logos.partido, 34, 15);
   if (dimPar) {
     doc.addImage(logos.partido.dataUrl, 'PNG', margenX + 4, y + (altoHeaderBox - 2.2 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
@@ -3806,7 +3877,6 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
     doc.text(nomRegLine[0] || '-', margenX + tercio * 2 + 2.2, y + 7.3);
     y += altoCelda;
   } else {
-    // Jefe de Sección: 2 filas de 2 columnas para mostrar Sección Asignada + los 3 superiores jerárquicos
     doc.setFillColor(250, 247, 255);
     doc.rect(margenX, y, mitad, altoCelda, 'FD');
     doc.setFillColor(255, 247, 237);
@@ -3946,7 +4016,6 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
       true
     );
   } else {
-    // Jefe de Sección: Integrante + Coordinador de Ruta + Coordinador de Zona + Coordinador Regional
     const gap4 = 4;
     const anchoCol4 = (anchoUtil - gap4 * 3) / 4;
     dibujarColumnaFirma(margenX, anchoCol4, nombreCompleto, 'JEFE DE SECCIÓN', false);

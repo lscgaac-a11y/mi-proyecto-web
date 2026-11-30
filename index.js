@@ -102,6 +102,91 @@ function construirFolioEstructura(rol, id) {
   return `${prefijo}-2027-${String(id).padStart(4, '0')}`;
 }
 
+function parsearDetalleRutasFila(cfg) {
+  if (!cfg) return [];
+  try {
+    const arr = JSON.parse(cfg.detalle_rutas || '[]');
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map(item => ({
+          ruta: Number(item.ruta),
+          secciones: Array.isArray(item.secciones)
+            ? item.secciones.map(normalizarSeccion).filter(Boolean).sort()
+            : []
+        }))
+        .filter(item => item.ruta >= 1 && item.ruta <= 37);
+    }
+  } catch (_) {}
+
+  const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
+  const secciones = String(cfg.secciones || '').split(',').map(normalizarSeccion).filter(Boolean);
+  if (rutas.length === 1) {
+    return [{ ruta: rutas[0], secciones }];
+  }
+  return rutas.map((r, idx) => ({
+    ruta: r,
+    secciones: idx === 0 ? secciones : []
+  }));
+}
+
+function validarDisponibilidadEstructuraEnLista(registrosExistentes, { idExcluir, rol, zonaPrincipal, zonasArr, rutaFinal, seccionesArr }) {
+  const rolNorm = rol === 'Coordinador de Sección' ? 'Jefe de Sección' : String(rol || '').trim();
+  const otros = registrosExistentes.filter(item => !idExcluir || String(item.id) !== String(idExcluir));
+
+  if (rolNorm === 'Coordinador Regional') {
+    const zonasOcupadas = new Set();
+    otros.forEach(item => {
+      if (item.rol === 'Coordinador Regional') {
+        normalizarListaZonas(item.zonas, item.zona).forEach(z => zonasOcupadas.add(z));
+      }
+    });
+    const conflicto = zonasArr.find(z => zonasOcupadas.has(Number(z)));
+    if (conflicto) {
+      return `La Zona ${conflicto} ya está asignada a otro Coordinador Regional y no se puede volver a asignar.`;
+    }
+    return null;
+  }
+
+  if (rolNorm === 'Coordinador de Zona') {
+    const yaExiste = otros.some(
+      item => item.rol === 'Coordinador de Zona' && Number(item.zona) === Number(zonaPrincipal)
+    );
+    if (yaExiste) {
+      return `La Zona ${zonaPrincipal} ya tiene un Coordinador de Zona asignado y no se puede duplicar.`;
+    }
+    return null;
+  }
+
+  if (rolNorm === 'Coordinador de Ruta') {
+    const yaExiste = otros.some(
+      item => item.rol === 'Coordinador de Ruta' && Number(item.ruta) === Number(rutaFinal)
+    );
+    if (yaExiste) {
+      return `La Ruta ${rutaFinal} ya tiene un Coordinador de Ruta asignado y no se puede duplicar.`;
+    }
+    return null;
+  }
+
+  // Jefe de Sección
+  const seccionesOcupadas = new Set();
+  otros.forEach(item => {
+    if (item.rol === 'Jefe de Sección' || item.rol === 'Coordinador de Sección') {
+      String(item.seccion || '')
+        .split(',')
+        .map(normalizarSeccion)
+        .filter(Boolean)
+        .forEach(s => seccionesOcupadas.add(s));
+    }
+  });
+
+  const secConflicto = seccionesArr.find(s => seccionesOcupadas.has(normalizarSeccion(s)));
+  if (secConflicto) {
+    return `La sección ${secConflicto} ya está asignada a otro Jefe de Sección y no se puede volver a asignar.`;
+  }
+
+  return null;
+}
+
 function limpiarDireccionINE(dir) {
   let texto = normalizarTexto(dir)
     .normalize('NFD')
@@ -770,7 +855,7 @@ app.post('/api/promotores/importar', async (req, res) => {
 });
 
 // ==========================================
-// CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS
+// CONFIGURACIÓN TERRITORIAL DE ZONAS Y RUTAS (CON BLOQUEO ANTI-DUPLICADOS)
 // ==========================================
 app.get('/api/zonas-config', async (_req, res) => {
   try {
@@ -813,6 +898,54 @@ app.post('/api/zonas-config', async (req, res) => {
       });
     }
 
+    // Validar que ninguna ruta ni sección esté ya asignada en otra zona o duplicada en esta misma zona
+    const otrasZonasRes = await pool.query(
+      'SELECT zona, rutas, secciones, detalle_rutas FROM configuracion_zonas WHERE zona <> $1',
+      [zonaNum]
+    );
+
+    const rutasOtrasZonas = new Map();
+    const seccionesOtrasZonas = new Map();
+    otrasZonasRes.rows.forEach(row => {
+      parsearDetalleRutasFila(row).forEach(item => {
+        rutasOtrasZonas.set(item.ruta, row.zona);
+        item.secciones.forEach(sec => {
+          seccionesOtrasZonas.set(sec, `Zona ${row.zona} · Ruta ${item.ruta}`);
+        });
+      });
+    });
+
+    const rutasLocales = new Set();
+    const seccionesLocales = new Map();
+
+    for (const item of detalleLimpio) {
+      if (rutasOtrasZonas.has(item.ruta)) {
+        return res.status(400).json({
+          error: `La Ruta ${item.ruta} ya está asignada a la Zona ${rutasOtrasZonas.get(item.ruta)} y no se puede volver a asignar.`
+        });
+      }
+      if (rutasLocales.has(item.ruta)) {
+        return res.status(400).json({
+          error: `La Ruta ${item.ruta} está duplicada dentro de esta zona.`
+        });
+      }
+      rutasLocales.add(item.ruta);
+
+      for (const sec of item.secciones) {
+        if (seccionesOtrasZonas.has(sec)) {
+          return res.status(400).json({
+            error: `La sección ${sec} ya está asignada a ${seccionesOtrasZonas.get(sec)} y no se puede volver a asignar.`
+          });
+        }
+        if (seccionesLocales.has(sec)) {
+          return res.status(400).json({
+            error: `La sección ${sec} ya fue asignada a la Ruta ${seccionesLocales.get(sec)} de esta misma zona.`
+          });
+        }
+        seccionesLocales.set(sec, item.ruta);
+      }
+    }
+
     const rutasArr = detalleLimpio.map(item => item.ruta);
     const seccionesArr = Array.from(
       new Set(detalleLimpio.flatMap(item => item.secciones))
@@ -848,7 +981,7 @@ app.delete('/api/zonas-config/:zona', async (req, res) => {
 });
 
 // ==========================================
-// ESTRUCTURA PRINCIPAL (REGIONAL, ZONA, RUTA, SECCIÓN)
+// ESTRUCTURA PRINCIPAL (REGIONAL, ZONA, RUTA, SECCIÓN CON BLOQUEO ANTI-DUPLICADOS)
 // ==========================================
 app.get('/api/estructura', async (_req, res) => {
   try {
@@ -906,13 +1039,23 @@ app.post('/api/estructura', async (req, res) => {
       ? null
       : Number(ruta);
 
-    const seccionesTexto = Array.isArray(secciones)
-      ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
-      : String(secciones || '')
-          .split(',')
-          .map(normalizarSeccion)
-          .filter(Boolean)
-          .join(', ');
+    const seccionesArr = Array.isArray(secciones)
+      ? Array.from(new Set(secciones.map(normalizarSeccion).filter(Boolean))).sort()
+      : Array.from(new Set(String(secciones || '').split(',').map(normalizarSeccion).filter(Boolean))).sort();
+    const seccionesTexto = seccionesArr.join(', ');
+
+    const existentesRes = await pool.query('SELECT id, rol, zona, zonas, ruta, seccion FROM estructura');
+    const errorDup = validarDisponibilidadEstructuraEnLista(existentesRes.rows, {
+      idExcluir: null,
+      rol,
+      zonaPrincipal,
+      zonasArr,
+      rutaFinal,
+      seccionesArr
+    });
+    if (errorDup) {
+      return res.status(400).json({ error: errorDup });
+    }
 
     const inserted = await pool.query(
       `INSERT INTO estructura (
@@ -991,13 +1134,23 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
       ? null
       : Number(ruta);
 
-    const seccionesTexto = Array.isArray(secciones)
-      ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
-      : String(secciones || '')
-          .split(',')
-          .map(normalizarSeccion)
-          .filter(Boolean)
-          .join(', ');
+    const seccionesArr = Array.isArray(secciones)
+      ? Array.from(new Set(secciones.map(normalizarSeccion).filter(Boolean))).sort()
+      : Array.from(new Set(String(secciones || '').split(',').map(normalizarSeccion).filter(Boolean))).sort();
+    const seccionesTexto = seccionesArr.join(', ');
+
+    const existentesRes = await pool.query('SELECT id, rol, zona, zonas, ruta, seccion FROM estructura');
+    const errorDup = validarDisponibilidadEstructuraEnLista(existentesRes.rows, {
+      idExcluir: req.params.id,
+      rol,
+      zonaPrincipal,
+      zonasArr,
+      rutaFinal,
+      seccionesArr
+    });
+    if (errorDup) {
+      return res.status(400).json({ error: errorDup });
+    }
 
     const folioActualizado = construirFolioEstructura(rol, req.params.id);
 
@@ -1057,7 +1210,10 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
 app.post('/api/estructura/importar', async (req, res) => {
   try {
     const registros = Array.isArray(req.body.registros) ? req.body.registros : [];
+    const existentesRes = await pool.query('SELECT id, rol, zona, zonas, ruta, seccion FROM estructura');
+    const acumulados = [...existentesRes.rows];
     let insertados = 0;
+    let omitidosDuplicados = 0;
 
     for (const r of registros) {
       const nombresNorm = normalizarTexto(r.nombres);
@@ -1074,11 +1230,24 @@ app.post('/api/estructura/importar', async (req, res) => {
       const rutaNum = (rolFinal === 'Coordinador Regional' || rolFinal === 'Coordinador de Zona' || !r.ruta)
         ? null
         : Number(r.ruta);
-      const seccionesTexto = String(r.secciones || '')
-        .split(',')
-        .map(normalizarSeccion)
-        .filter(Boolean)
-        .join(', ');
+      const seccionesArr = Array.from(
+        new Set(String(r.secciones || '').split(',').map(normalizarSeccion).filter(Boolean))
+      ).sort();
+      const seccionesTexto = seccionesArr.join(', ');
+
+      const errorDup = validarDisponibilidadEstructuraEnLista(acumulados, {
+        idExcluir: null,
+        rol: rolFinal,
+        zonaPrincipal: zonaNum,
+        zonasArr,
+        rutaFinal: rutaNum,
+        seccionesArr
+      });
+
+      if (errorDup) {
+        omitidosDuplicados++;
+        continue;
+      }
 
       const ins = await pool.query(
         `INSERT INTO estructura (
@@ -1113,10 +1282,22 @@ app.post('/api/estructura/importar', async (req, res) => {
         'UPDATE estructura SET folio = $1 WHERE id = $2',
         [construirFolioEstructura(rolFinal, newId), newId]
       );
+
+      acumulados.push({
+        id: newId,
+        rol: rolFinal,
+        zona: zonaNum,
+        zonas: zonasTexto,
+        ruta: rutaNum,
+        seccion: seccionesTexto
+      });
       insertados++;
     }
 
-    res.json({ ok: true, mensaje: `Se importaron ${insertados} integrantes a la estructura correctamente.` });
+    const extraMsg = omitidosDuplicados > 0
+      ? ` (${omitidosDuplicados} omitidos por estar ya asignados)`
+      : '';
+    res.json({ ok: true, mensaje: `Se importaron ${insertados} integrantes a la estructura correctamente.${extraMsg}` });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al importar estructura desde Excel.' });
