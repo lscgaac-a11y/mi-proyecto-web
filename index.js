@@ -73,6 +73,18 @@ function normalizarVigencia(vig) {
   return Number(coincidencias[coincidencias.length - 1]);
 }
 
+function obtenerPrefijoFolioRol(rol) {
+  const r = String(rol || '').trim();
+  if (r === 'Coordinador de Zona') return 'CZ';
+  if (r === 'Coordinador de Ruta') return 'CR';
+  return 'JS';
+}
+
+function construirFolioEstructura(rol, id) {
+  const prefijo = obtenerPrefijoFolioRol(rol);
+  return `${prefijo}-2027-${String(id).padStart(4, '0')}`;
+}
+
 function limpiarDireccionINE(dir) {
   let texto = normalizarTexto(dir)
     .normalize('NFD')
@@ -176,6 +188,8 @@ async function inicializarBD() {
       ruta INTEGER,
       seccion TEXT NOT NULL,
       seccion_ine VARCHAR(10),
+      curp VARCHAR(30),
+      clave_elector VARCHAR(30),
       apellido_paterno VARCHAR(120),
       apellido_materno VARCHAR(120),
       nombres VARCHAR(150) NOT NULL,
@@ -191,6 +205,8 @@ async function inicializarBD() {
 
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS folio VARCHAR(40);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS seccion_ine VARCHAR(10);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS curp VARCHAR(30);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS clave_elector VARCHAR(30);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_paterno VARCHAR(120);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS apellido_materno VARCHAR(120);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS fecha_nacimiento VARCHAR(20);
@@ -833,6 +849,8 @@ app.post('/api/estructura', async (req, res) => {
       ruta,
       secciones,
       seccion_ine,
+      curp,
+      clave_elector,
       apellido_paterno,
       apellido_materno,
       nombres,
@@ -859,9 +877,10 @@ app.post('/api/estructura', async (req, res) => {
 
     const inserted = await pool.query(
       `INSERT INTO estructura (
-        rol, zona, ruta, seccion, seccion_ine, apellido_paterno, apellido_materno, nombres, apellidos,
+        rol, zona, ruta, seccion, seccion_ine, curp, clave_elector,
+        apellido_paterno, apellido_materno, nombres, apellidos,
         fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       RETURNING *`,
       [
         rol,
@@ -869,6 +888,8 @@ app.post('/api/estructura', async (req, res) => {
         ruta ? Number(ruta) : null,
         seccionesTexto,
         normalizarSeccion(seccion_ine),
+        normalizarCodigoINE(curp),
+        normalizarCodigoINE(clave_elector),
         apPaterno,
         apMaterno,
         nombresNorm,
@@ -883,7 +904,7 @@ app.post('/api/estructura', async (req, res) => {
     );
 
     const row = inserted.rows[0];
-    const folioGenerado = `EST-2027-${String(row.id).padStart(4, '0')}`;
+    const folioGenerado = construirFolioEstructura(rol, row.id);
     const updated = await pool.query(
       'UPDATE estructura SET folio = $1 WHERE id = $2 RETURNING *',
       [folioGenerado, row.id]
@@ -904,6 +925,8 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
       ruta,
       secciones,
       seccion_ine,
+      curp,
+      clave_elector,
       apellido_paterno,
       apellido_materno,
       nombres,
@@ -928,35 +951,39 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
           .filter(Boolean)
           .join(', ');
 
-    const folioActual = `EST-2027-${String(req.params.id).padStart(4, '0')}`;
+    const folioActualizado = construirFolioEstructura(rol, req.params.id);
 
     const updated = await pool.query(
       `UPDATE estructura SET
-        folio = COALESCE(NULLIF(folio, ''), $1),
+        folio = $1,
         rol = $2,
         zona = $3,
         ruta = $4,
         seccion = $5,
         seccion_ine = $6,
-        apellido_paterno = $7,
-        apellido_materno = $8,
-        nombres = $9,
-        apellidos = $10,
-        fecha_nacimiento = $11,
-        telefono = $12,
-        correo = $13,
-        localidad = $14,
-        municipio = $15,
-        codigo_postal = $16
-      WHERE id = $17
+        curp = $7,
+        clave_elector = $8,
+        apellido_paterno = $9,
+        apellido_materno = $10,
+        nombres = $11,
+        apellidos = $12,
+        fecha_nacimiento = $13,
+        telefono = $14,
+        correo = $15,
+        localidad = $16,
+        municipio = $17,
+        codigo_postal = $18
+      WHERE id = $19
       RETURNING *`,
       [
-        folioActual,
+        folioActualizado,
         rol,
         Number(zona),
         ruta ? Number(ruta) : null,
         seccionesTexto,
         normalizarSeccion(seccion_ine),
+        normalizarCodigoINE(curp),
+        normalizarCodigoINE(clave_elector),
         apPaterno,
         apMaterno,
         nombresNorm,
@@ -1000,9 +1027,10 @@ app.post('/api/estructura/importar', async (req, res) => {
 
       const ins = await pool.query(
         `INSERT INTO estructura (
-          rol, zona, ruta, seccion, seccion_ine, apellido_paterno, apellido_materno, nombres, apellidos,
+          rol, zona, ruta, seccion, seccion_ine, curp, clave_elector,
+          apellido_paterno, apellido_materno, nombres, apellidos,
           fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         RETURNING id`,
         [
           rolFinal,
@@ -1010,6 +1038,8 @@ app.post('/api/estructura/importar', async (req, res) => {
           rutaNum,
           seccionesTexto,
           normalizarSeccion(r.seccion_ine),
+          normalizarCodigoINE(r.curp),
+          normalizarCodigoINE(r.clave_elector),
           apPaterno,
           apMaterno,
           nombresNorm,
@@ -1025,7 +1055,7 @@ app.post('/api/estructura/importar', async (req, res) => {
       const newId = ins.rows[0].id;
       await pool.query(
         'UPDATE estructura SET folio = $1 WHERE id = $2',
-        [`EST-2027-${String(newId).padStart(4, '0')}`, newId]
+        [construirFolioEstructura(rolFinal, newId), newId]
       );
       insertados++;
     }

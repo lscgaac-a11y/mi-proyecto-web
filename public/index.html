@@ -573,7 +573,7 @@
           <div class="card-header-flex">
             <div>
               <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
-              <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: EST-2027-0001</span>
+              <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: CZ-2027-0001</span>
             </div>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-editar" onclick="descargarCedulaVaciaPDF()">📝 Cédula Vacía (A Mano)</button>
@@ -614,9 +614,21 @@
               <input type="email" id="est-correo" name="est_correo_noautofill" autocomplete="new-password" data-lpignore="true" placeholder="ejemplo@correo.com" />
             </div>
 
-            <!-- 2. DATOS DE UBICACIÓN Y ELECTORALES -->
+            <!-- 2. DATOS DE UBICACIÓN Y ELECTORALES (CREDENCIAL INE) -->
             <div class="campo campo-completo" style="margin-top:6px;">
               <strong style="color:var(--morado-oscuro); font-size:0.9rem;">2. Datos de Ubicación y Electorales (Credencial INE)</strong>
+            </div>
+            <div class="campo">
+              <label for="est-curp">CURP *</label>
+              <input type="text" id="est-curp" name="est_curp_noautofill" maxlength="18" required autocomplete="new-password" data-lpignore="true" placeholder="18 caracteres" />
+            </div>
+            <div class="campo">
+              <label for="est-clave-elector">Clave de Elector *</label>
+              <input type="text" id="est-clave-elector" name="est_clave_noautofill" maxlength="18" required autocomplete="new-password" data-lpignore="true" placeholder="18 caracteres" />
+            </div>
+            <div class="campo">
+              <label for="est-seccion-principal">Sección Electoral (INE) *</label>
+              <input type="text" id="est-seccion-principal" name="est_seccion_noautofill" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" oninput="alCambiarSeccionPrincipalEst()" />
             </div>
             <div class="campo campo-completo">
               <label for="est-localidad">Domicilio INE *</label>
@@ -629,10 +641,6 @@
             <div class="campo">
               <label for="est-cp">Código Postal *</label>
               <input type="text" id="est-cp" name="est_cp_noautofill" maxlength="5" pattern="[0-9]{5}" required autocomplete="new-password" data-lpignore="true" placeholder="86690" />
-            </div>
-            <div class="campo">
-              <label for="est-seccion-principal">Sección Electoral (INE) *</label>
-              <input type="text" id="est-seccion-principal" name="est_seccion_noautofill" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" oninput="alCambiarSeccionPrincipalEst()" />
             </div>
 
             <!-- 3. ROL Y VINCULACIÓN A ZONAS YA ARMADAS -->
@@ -719,7 +727,7 @@
               <option value="Coordinador de Ruta">Coordinador de Ruta</option>
               <option value="Jefe de Sección">Jefe de Sección</option>
             </select>
-            <input type="text" id="filtro-est-busqueda" placeholder="Buscar folio, nombre, sección, localidad..." oninput="renderizarEstructura()" />
+            <input type="text" id="filtro-est-busqueda" placeholder="Buscar folio, nombre, CURP, clave, sección..." oninput="renderizarEstructura()" />
           </div>
 
           <div class="tabla-wrap">
@@ -730,7 +738,7 @@
                   <th>Zona / Ruta</th>
                   <th>Cargo</th>
                   <th>Sección(es)</th>
-                  <th>Nombre Completo</th>
+                  <th>Nombre / Claves INE</th>
                   <th>Teléfono / Ubicación</th>
                   <th>Enlace Superior Jerárquico</th>
                   <th class="no-print">Acciones</th>
