@@ -568,7 +568,10 @@
               <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
               <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: EST-2027-0001</span>
             </div>
-            <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('estructura')">📷 Escanear INE</button>
+            <div class="acciones-excel no-print">
+              <button type="button" class="btn btn-sm btn-editar" onclick="descargarCedulaVaciaPDF()">📝 Cédula Vacía (A Mano)</button>
+              <button type="button" class="btn btn-sm btn-morado" onclick="iniciarEscaneoINE('estructura')">📷 Escanear INE</button>
+            </div>
           </div>
           <div id="estado-ine-estructura" class="alerta-ine oculto"></div>
 
@@ -647,8 +650,8 @@
             </div>
             <div class="campo campo-completo">
               <div style="background:var(--morado-suave); border-left:4px solid var(--morado-principal); padding:10px 12px; border-radius:8px; font-size:0.88rem; color:var(--morado-oscuro);">
-                <strong>Enlace Superior Jerárquico:</strong>
-                <span id="texto-enlace-superior">Coordinación General Municipal</span>
+                <strong>Superiores Jerárquicos:</strong>
+                <span id="texto-enlace-superior">Sin superior jerárquico (Nivel máximo de zona)</span>
               </div>
             </div>
 
@@ -681,6 +684,7 @@
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar en Estructura</button>
               <button type="button" class="btn btn-verde" onclick="guardarYDescargarCedulaPDF()">📄 Guardar y Descargar Cédula PDF</button>
+              <button type="button" class="btn btn-editar" onclick="descargarCedulaVaciaPDF()">📝 Descargar Cédula Vacía (A Mano)</button>
               <button type="button" id="btn-cancelar-est" class="btn btn-gris oculto" onclick="resetFormEstructura()">Cancelar Edición</button>
             </div>
           </form>
