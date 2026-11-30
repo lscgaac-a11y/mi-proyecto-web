@@ -466,12 +466,12 @@
             </div>
           </div>
 
-          <!-- BARRA DE LOGO DEL PARTIDO PARA ENCABEZADO DE PDF -->
+          <!-- BARRA DE LOGO DEL PARTIDO PARA ENCABEZADO IZQUIERDO DE PDF -->
           <div class="barra-logos-pdf no-print">
             <div class="logo-item-box">
               <img id="preview-logo-partido" class="logo-mini-preview oculto" alt="Logo Partido" />
               <div class="logo-item-info">
-                <strong>Logo del Partido (Derecha PDF)</strong>
+                <strong>Logo del Partido (Izquierda PDF)</strong>
                 <span id="estado-logo-partido">Sin cargar (o usa public/logo-partido.png)</span>
               </div>
               <label class="btn btn-sm btn-editar" style="cursor:pointer;">
@@ -560,7 +560,7 @@
           <div class="card-header-flex">
             <div>
               <h3 id="titulo-form-est">Registrar Integrante en Estructura Principal</h3>
-              <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: CZ-2027-0001</span>
+              <span id="preview-folio-estructura" class="badge badge-morado" style="margin-top:4px;">Folio: CRE-2027-0001</span>
             </div>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-editar" onclick="descargarCedulaVaciaPDF()">📝 Cédula Vacía (A Mano)</button>
@@ -637,27 +637,38 @@
             <div class="campo">
               <label for="est-rol">Rol dentro de la Estructura *</label>
               <select id="est-rol" required onchange="alCambiarRolEstructura()">
+                <option value="Coordinador Regional">Coordinador Regional</option>
                 <option value="Coordinador de Zona">Coordinador de Zona</option>
                 <option value="Coordinador de Ruta">Coordinador de Ruta</option>
                 <option value="Jefe de Sección">Jefe de Sección</option>
               </select>
             </div>
-            <div class="campo">
-              <label for="est-zona">Zona Armadas Disponibles *</label>
-              <select id="est-zona" required onchange="alCambiarZonaEstructura()"></select>
+            <div id="grupo-est-zona" class="campo oculto">
+              <label for="est-zona">Zonas Armadas Disponibles *</label>
+              <select id="est-zona" onchange="alCambiarZonaEstructura()"></select>
             </div>
             <div id="grupo-est-ruta" class="campo oculto">
               <label for="est-ruta">Rutas Disponibles en Zona *</label>
               <select id="est-ruta" onchange="alCambiarRutaEstructura()"></select>
             </div>
-            <div class="campo campo-completo">
-              <div style="background:var(--morado-suave); border-left:4px solid var(--morado-principal); padding:10px 12px; border-radius:8px; font-size:0.88rem; color:var(--morado-oscuro);">
-                <strong>Superiores Jerárquicos:</strong>
-                <span id="texto-enlace-superior">Sin superior jerárquico (Nivel máximo de zona)</span>
+
+            <!-- SELECTOR MÚLTIPLE DE ZONAS PARA COORDINADOR REGIONAL -->
+            <div id="grupo-est-zonas-regional" class="campo campo-completo">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <label>Zonas que Coordinará (Selecciona una o varias): <strong id="texto-zonas-regional-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
+                <button type="button" id="btn-aplicar-todas-zonas-regional" class="btn btn-sm btn-editar oculto" onclick="aplicarTodasZonasRegional()">⚡ Seleccionar todas las zonas disponibles</button>
               </div>
+              <div id="grid-zonas-regional" class="grid-chips-secciones"></div>
             </div>
 
             <div class="campo campo-completo">
+              <div style="background:var(--morado-suave); border-left:4px solid var(--morado-principal); padding:10px 12px; border-radius:8px; font-size:0.88rem; color:var(--morado-oscuro);">
+                <strong>Superiores Jerárquicos:</strong>
+                <span id="texto-enlace-superior">Sin superior jerárquico (Nivel máximo regional)</span>
+              </div>
+            </div>
+
+            <div id="grupo-est-secciones" class="campo campo-completo oculto">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                 <label>Secciones Disponibles en Zona/Ruta: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
                 <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Seleccionar todas las secciones disponibles</button>
@@ -710,6 +721,7 @@
             </select>
             <select id="filtro-est-rol" onchange="renderizarEstructura()">
               <option value="">Todos los Cargos</option>
+              <option value="Coordinador Regional">Coordinador Regional</option>
               <option value="Coordinador de Zona">Coordinador de Zona</option>
               <option value="Coordinador de Ruta">Coordinador de Ruta</option>
               <option value="Jefe de Sección">Jefe de Sección</option>
@@ -722,12 +734,12 @@
               <thead>
                 <tr>
                   <th>Folio</th>
-                  <th>Zona / Ruta</th>
+                  <th>Zona(s) / Ruta</th>
                   <th>Cargo</th>
                   <th>Sección(es)</th>
                   <th>Nombre / Claves INE</th>
                   <th>Teléfono / Ubicación</th>
-                  <th>Enlace Superior Jerárquico</th>
+                  <th>Superiores Jerárquicos</th>
                   <th class="no-print">Acciones</th>
                 </tr>
               </thead>

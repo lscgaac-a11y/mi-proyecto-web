@@ -15,7 +15,7 @@ const REGISTROS_POR_PAGINA = 30;
 const DECLARACION_COMPROMISO_DEFAULT =
 `Por medio de la presente cédula, manifiesto mi voluntad libre y consciente de integrarme como participante activo en las tareas de organización, promoción y movilización ciudadana dentro de Movimiento Ciudadano, bajo los siguientes compromisos:
 - Conducirme con respeto, civilidad, honestidad y apego a los principios democráticos y documentos básicos de Movimiento Ciudadano.
-- Participar de manera solidaria y responsable en las actividades territoriales, brigadas informativas y acciones de movilización asignadas en mi sección o comunidad.
+- Participar de manera solidaria y responsable en las actividades territoriales, brigadas informativas y acciones de movilización asignadas en mi región, zona, ruta o sección.
 - Fomentar el diálogo respetuoso con la ciudadanía, promoviendo propuestas constructivas y evitando cualquier forma de descalificación o violencia política.
 - Resguardar con confidencialidad la información operativa y los datos personales a los que tenga acceso con motivo de mi participación.`;
 
@@ -31,6 +31,7 @@ let cacheZonasConfig = [];
 let cacheUsuarios = [];
 
 let seccionesSeleccionadasEst = new Set();
+let zonasRegionalSeleccionadasEst = new Set();
 
 // Mapa: rutaNum (number) -> Set<string> (secciones de esa ruta en la zona actual)
 let mapaRutasConfig = new Map();
@@ -65,6 +66,7 @@ function esPaseLista() {
 
 function obtenerPrefijoFolioRol(rol) {
   const r = String(rol || '').trim();
+  if (r === 'Coordinador Regional') return 'CRE';
   if (r === 'Coordinador de Zona') return 'CZ';
   if (r === 'Coordinador de Ruta') return 'CR';
   return 'JS';
@@ -73,6 +75,19 @@ function obtenerPrefijoFolioRol(rol) {
 function construirFolioEstructura(rol, id) {
   const prefijo = obtenerPrefijoFolioRol(rol);
   return `${prefijo}-2027-${String(id).padStart(4, '0')}`;
+}
+
+function parsearZonasRegistro(reg) {
+  if (!reg) return [];
+  const arr = String(reg.zonas || '')
+    .split(',')
+    .map(z => Number(z.replace(/\D/g, '')))
+    .filter(z => z >= 1 && z <= 20);
+  if (arr.length > 0) {
+    return Array.from(new Set(arr)).sort((a, b) => a - b);
+  }
+  const zUnica = Number(reg.zona);
+  return zUnica >= 1 && zUnica <= 20 ? [zUnica] : [];
 }
 
 function parsearDetalleRutas(cfg) {
@@ -141,7 +156,7 @@ function cargarDeclaracionDesdeTXT(e) {
 }
 
 // ==========================================
-// GESTIÓN DE LOGO DEL PARTIDO PARA ENCABEZADO DE PDF
+// GESTIÓN DE LOGO DEL PARTIDO PARA ENCABEZADO IZQUIERDO DE PDF
 // ==========================================
 function cargarImagenComoPNG(src) {
   return new Promise((resolve) => {
@@ -413,7 +428,7 @@ function asegurarBotonCerrarSesionTopbar() {
 }
 
 // ==========================================
-// GENERADOR DE REPORTES PDF (TABLAS CON LOGO DEL PARTIDO)
+// GENERADOR DE REPORTES PDF (LOGO PARTIDO A LA IZQUIERDA)
 // ==========================================
 async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, orientacion = 'landscape' }) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
@@ -435,9 +450,10 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
   doc.setFillColor(59, 7, 100);
   doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
+  // Logo del partido colocado del lado izquierdo
   const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
   if (dimPar) {
-    doc.addImage(logos.partido.dataUrl, 'PNG', anchoPagina - 14 - dimPar.ancho, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+    doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
   }
 
   doc.setTextColor(59, 7, 100);
@@ -456,8 +472,8 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
     startY: 28,
     theme: 'grid',
     styles: {
-      fontSize: 7.5,
-      cellPadding: 2.2,
+      fontSize: 7.4,
+      cellPadding: 2.1,
       textColor: [31, 41, 55],
       lineColor: [233, 213, 255],
       lineWidth: 0.2
@@ -466,7 +482,7 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
       fillColor: [107, 33, 168],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.8
+      fontSize: 7.6
     },
     alternateRowStyles: {
       fillColor: [250, 247, 255]
@@ -525,10 +541,8 @@ function poblarCatalogosIniciales() {
     if (cfgZona) cfgZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
   }
 
-  poblarZonasDisponiblesEstructura();
   renderizarEditorConfigZona();
-  renderizarChipsSeccionesEstructura();
-  actualizarEnlaceSuperiorEstructura();
+  alCambiarRolEstructura();
 }
 
 // ==========================================
@@ -583,7 +597,12 @@ function navegarA(idSeccion, titulo) {
   }
   if (idSeccion === 'sec-estructura') {
     Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
-      poblarZonasDisponiblesEstructura(true);
+      const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+      if (rol === 'Coordinador Regional') {
+        renderizarChipsZonasRegional();
+      } else {
+        poblarZonasDisponiblesEstructura(true);
+      }
       actualizarEnlaceSuperiorEstructura();
       actualizarPreviewFolioEstructura();
     });
@@ -1026,7 +1045,7 @@ async function cargarTodo() {
     cargarZonasConfig()
   ]);
   alCambiarZonaConfig();
-  poblarZonasDisponiblesEstructura(true);
+  alCambiarRolEstructura();
   renderizarAvances();
   renderizarAvancePromotores();
   if (esSuperUsuario()) cargarUsuarios();
@@ -1417,9 +1436,10 @@ async function exportarPDFAvancePromotores() {
   doc.setFillColor(59, 7, 100);
   doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
 
+  // Logo del partido a la izquierda
   const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
   if (dimPar) {
-    doc.addImage(logos.partido.dataUrl, 'PNG', anchoPagina - 14 - dimPar.ancho, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+    doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
   }
 
   doc.setTextColor(59, 7, 100);
@@ -2168,7 +2188,12 @@ async function cargarZonasConfig() {
     cacheZonasConfig = await res.json();
     renderizarTablaZonasConfig();
     renderizarEditorConfigZona();
-    poblarZonasDisponiblesEstructura(true);
+    const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+    if (rol === 'Coordinador Regional') {
+      renderizarChipsZonasRegional();
+    } else {
+      poblarZonasDisponiblesEstructura(true);
+    }
   }
 }
 
@@ -2426,7 +2451,7 @@ async function eliminarConfigZona(zonaNum) {
 }
 
 // ==========================================
-// GENERADOR DE PDF RELLENABLE POR ZONA (PLANTILLA EN BLANCO)
+// GENERADOR DE PDF RELLENABLE POR ZONA (LOGO PARTIDO A LA IZQUIERDA)
 // ==========================================
 function descargarPDFFormatoZonaActual() {
   const zonaNum = Number(document.getElementById('cfg-zona')?.value || 1);
@@ -2490,9 +2515,10 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
     doc.setFillColor(59, 7, 100);
     doc.rect(margenX, y + altoBanner - 1.5, anchoUtil, 1.5, 'F');
 
+    // Logo del partido colocado del lado izquierdo
     const dimPar = calcularDimensionesLogo(logos.partido, 36, 13);
     if (dimPar) {
-      doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 3 - dimPar.ancho, y + (altoBanner - 1.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+      doc.addImage(logos.partido.dataUrl, 'PNG', margenX + 3, y + (altoBanner - 1.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
     }
 
     doc.setTextColor(59, 7, 100);
@@ -2648,8 +2674,90 @@ async function generarPDFFormatosZonas(listaZonas, nombreArchivo) {
 }
 
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL: ZONAS, RUTAS Y SECCIONES DISPONIBLES + CÉDULA PDF
+// 4B. ESTRUCTURA PRINCIPAL: REGIONAL, ZONA, RUTA, SECCIÓN Y CÉDULA PDF
 // ==========================================
+function obtenerZonasOcupadasPorRegional(editId) {
+  const ocupadas = new Set();
+  cacheEstructura.forEach(item => {
+    if (editId && String(item.id) === String(editId)) return;
+    if (item.rol === 'Coordinador Regional') {
+      parsearZonasRegistro(item).forEach(z => ocupadas.add(z));
+    }
+  });
+  return ocupadas;
+}
+
+function obtenerZonasDisponiblesParaRegional(editId) {
+  const ocupadas = obtenerZonasOcupadasPorRegional(editId);
+  return [...cacheZonasConfig]
+    .sort((a, b) => Number(a.zona) - Number(b.zona))
+    .filter(cfg => !ocupadas.has(Number(cfg.zona)));
+}
+
+function renderizarChipsZonasRegional() {
+  const grid = document.getElementById('grid-zonas-regional');
+  const txt = document.getElementById('texto-zonas-regional-seleccionadas');
+  const btnTodas = document.getElementById('btn-aplicar-todas-zonas-regional');
+  if (!grid) return;
+
+  const editId = document.getElementById('est-id')?.value || '';
+  const disponibles = obtenerZonasDisponiblesParaRegional(editId);
+  const setDisp = new Set(disponibles.map(c => Number(c.zona)));
+
+  Array.from(zonasRegionalSeleccionadasEst).forEach(z => {
+    if (!setDisp.has(Number(z))) {
+      zonasRegionalSeleccionadasEst.delete(z);
+    }
+  });
+
+  if (btnTodas) {
+    if (disponibles.length > 0) {
+      btnTodas.textContent = `⚡ Seleccionar todas (${disponibles.length} disponibles)`;
+      btnTodas.classList.remove('oculto');
+    } else {
+      btnTodas.classList.add('oculto');
+    }
+  }
+
+  if (disponibles.length === 0) {
+    grid.innerHTML = `
+      <div style="grid-column: 1 / -1; color: #b45309; font-size: 0.85rem; font-weight: 600; padding: 4px;">
+        No hay zonas armadas disponibles para asignar a un nuevo Coordinador Regional.
+      </div>
+    `;
+  } else {
+    grid.innerHTML = disponibles.map(cfg => {
+      const zNum = Number(cfg.zona);
+      const sel = zonasRegionalSeleccionadasEst.has(zNum);
+      const detalle = parsearDetalleRutas(cfg);
+      const clases = ['chip-seccion', sel ? 'seleccionada' : ''].filter(Boolean).join(' ');
+      return `<div class="${clases}" title="Zona ${zNum} (${detalle.length} rutas)" onclick="toggleChipZonaRegional(${zNum})">Zona ${zNum}</div>`;
+    }).join('');
+  }
+
+  if (txt) {
+    const arr = Array.from(zonasRegionalSeleccionadasEst).sort((a, b) => a - b);
+    txt.textContent = arr.length > 0 ? arr.map(z => `Zona ${z}`).join(', ') : 'Ninguna';
+  }
+}
+
+function toggleChipZonaRegional(zonaNum) {
+  const z = Number(zonaNum);
+  if (zonasRegionalSeleccionadasEst.has(z)) {
+    zonasRegionalSeleccionadasEst.delete(z);
+  } else {
+    zonasRegionalSeleccionadasEst.add(z);
+  }
+  renderizarChipsZonasRegional();
+}
+
+function aplicarTodasZonasRegional() {
+  const editId = document.getElementById('est-id')?.value || '';
+  const disponibles = obtenerZonasDisponiblesParaRegional(editId);
+  zonasRegionalSeleccionadasEst = new Set(disponibles.map(c => Number(c.zona)));
+  renderizarChipsZonasRegional();
+}
+
 function obtenerSeccionesOcupadasPorRol(rolActual, editId) {
   const ocupadas = new Set();
   cacheEstructura.forEach(item => {
@@ -2690,7 +2798,6 @@ function obtenerRutasDisponiblesEnZona(zonaNum, rolActual, editId) {
     return detalle.filter(item => !rutasConCoord.has(Number(item.ruta)));
   }
 
-  // Jefe de Sección: rutas de la zona que aún tengan al menos 1 sección disponible
   const secsOcupadasJefe = obtenerSeccionesOcupadasPorRol('Jefe de Sección', editId);
   return detalle.filter(item => item.secciones.some(sec => !secsOcupadasJefe.has(sec)));
 }
@@ -2700,8 +2807,14 @@ function poblarZonasDisponiblesEstructura(preservarActual = false) {
   if (!selZona) return;
 
   const valorPrevio = preservarActual ? selZona.value : '';
-  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   const editId = document.getElementById('est-id')?.value || '';
+
+  if (rolActual === 'Coordinador Regional') {
+    selZona.innerHTML = '';
+    renderizarChipsZonasRegional();
+    return;
+  }
 
   const zonasArmadas = [...cacheZonasConfig].sort((a, b) => Number(a.zona) - Number(b.zona));
   if (zonasArmadas.length === 0) {
@@ -2749,11 +2862,11 @@ function poblarRutasDisponiblesEstructura(preservarActual = false) {
   if (!selZona || !selRuta) return;
 
   const valorPrevio = preservarActual ? selRuta.value : '';
-  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   const editId = document.getElementById('est-id')?.value || '';
   const zonaNum = Number(selZona.value);
 
-  if (!zonaNum || rolActual === 'Coordinador de Zona') {
+  if (!zonaNum || rolActual === 'Coordinador de Zona' || rolActual === 'Coordinador Regional') {
     selRuta.innerHTML = '';
     seccionesSeleccionadasEst.clear();
     if (rolActual === 'Coordinador de Zona' && zonaNum) {
@@ -2801,8 +2914,20 @@ function poblarRutasDisponiblesEstructura(preservarActual = false) {
 }
 
 function obtenerSeccionesDisponiblesActuales() {
-  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   const editId = document.getElementById('est-id')?.value || '';
+
+  if (rolActual === 'Coordinador Regional') {
+    const secs = new Set();
+    zonasRegionalSeleccionadasEst.forEach(zNum => {
+      const cfg = cacheZonasConfig.find(c => Number(c.zona) === Number(zNum));
+      if (cfg) {
+        parsearDetalleRutas(cfg).flatMap(d => d.secciones).forEach(s => secs.add(s));
+      }
+    });
+    return Array.from(secs).sort();
+  }
+
   const zonaNum = Number(document.getElementById('est-zona')?.value || 0);
   const rutaNum = Number(document.getElementById('est-ruta')?.value || 0);
 
@@ -2829,10 +2954,22 @@ function autocompletarZonaYRutaDesdeSeccion(sec) {
   const secNorm = String(sec || '').trim().padStart(4, '0');
   if (!secNorm) return;
 
+  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+  const editId = document.getElementById('est-id')?.value || '';
+
   for (const cfg of cacheZonasConfig) {
     const detalle = parsearDetalleRutas(cfg);
     for (const item of detalle) {
       if (item.secciones.includes(secNorm)) {
+        if (rolActual === 'Coordinador Regional') {
+          const dispZonas = new Set(obtenerZonasDisponiblesParaRegional(editId).map(c => Number(c.zona)));
+          if (dispZonas.has(Number(cfg.zona))) {
+            zonasRegionalSeleccionadasEst.add(Number(cfg.zona));
+            renderizarChipsZonasRegional();
+          }
+          return;
+        }
+
         poblarZonasDisponiblesEstructura(false);
         const selZona = document.getElementById('est-zona');
         if (selZona && Array.from(selZona.options).some(o => o.value === String(cfg.zona))) {
@@ -2844,7 +2981,6 @@ function autocompletarZonaYRutaDesdeSeccion(sec) {
           selRuta.value = String(item.ruta);
         }
         seccionesSeleccionadasEst.clear();
-        const rolActual = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
         const disponibles = obtenerSeccionesDisponiblesActuales();
         if (rolActual === 'Coordinador de Zona' || rolActual === 'Coordinador de Ruta') {
           disponibles.forEach(s => seccionesSeleccionadasEst.add(s));
@@ -2872,12 +3008,33 @@ function obtenerCadenaJerarquicaRegistro(reg) {
   const zonaNum = Number(reg.zona);
   const rutaNum = reg.ruta ? Number(reg.ruta) : null;
 
+  if (rol === 'Coordinador Regional') {
+    return {
+      rol,
+      coordRegional: null,
+      coordZona: null,
+      coordRuta: null,
+      resumenTexto: 'Sin superior jerárquico (Nivel máximo regional)'
+    };
+  }
+
+  const coordRegionalObj = cacheEstructura.find(
+    e => e.rol === 'Coordinador Regional' && parsearZonasRegistro(e).includes(zonaNum)
+  );
+  const coordRegional = {
+    cargo: 'Coordinador Regional',
+    nombre: coordRegionalObj
+      ? `${coordRegionalObj.nombres} ${coordRegionalObj.apellidos}`.trim()
+      : 'PENDIENTE DE ASIGNAR EN REGIÓN'
+  };
+
   if (rol === 'Coordinador de Zona') {
     return {
       rol,
+      coordRegional,
       coordZona: null,
       coordRuta: null,
-      resumenTexto: 'Sin superior jerárquico (Nivel máximo de zona)'
+      resumenTexto: `Regional: ${coordRegional.nombre}`
     };
   }
 
@@ -2886,15 +3043,18 @@ function obtenerCadenaJerarquicaRegistro(reg) {
   );
   const coordZona = {
     cargo: `Coordinador de Zona ${zonaNum || ''}`.trim(),
-    nombre: coordZonaObj ? `${coordZonaObj.nombres} ${coordZonaObj.apellidos}`.trim() : 'PENDIENTE DE ASIGNAR EN ZONA'
+    nombre: coordZonaObj
+      ? `${coordZonaObj.nombres} ${coordZonaObj.apellidos}`.trim()
+      : 'PENDIENTE DE ASIGNAR EN ZONA'
   };
 
   if (rol === 'Coordinador de Ruta') {
     return {
       rol,
+      coordRegional,
       coordZona,
       coordRuta: null,
-      resumenTexto: `${coordZona.nombre} (${coordZona.cargo})`
+      resumenTexto: `Zona: ${coordZona.nombre} | Regional: ${coordRegional.nombre}`
     };
   }
 
@@ -2903,14 +3063,17 @@ function obtenerCadenaJerarquicaRegistro(reg) {
   );
   const coordRuta = {
     cargo: rutaNum ? `Coordinador de Ruta ${rutaNum}` : 'Coordinador de Ruta',
-    nombre: coordRutaObj ? `${coordRutaObj.nombres} ${coordRutaObj.apellidos}`.trim() : 'PENDIENTE DE ASIGNAR EN RUTA'
+    nombre: coordRutaObj
+      ? `${coordRutaObj.nombres} ${coordRutaObj.apellidos}`.trim()
+      : 'PENDIENTE DE ASIGNAR EN RUTA'
   };
 
   return {
     rol,
+    coordRegional,
     coordZona,
     coordRuta,
-    resumenTexto: `Ruta: ${coordRuta.nombre} | Zona: ${coordZona.nombre}`
+    resumenTexto: `Ruta: ${coordRuta.nombre} | Zona: ${coordZona.nombre} | Regional: ${coordRegional.nombre}`
   };
 }
 
@@ -2918,7 +3081,7 @@ function actualizarEnlaceSuperiorEstructura() {
   const span = document.getElementById('texto-enlace-superior');
   if (!span) return;
 
-  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   const zona = document.getElementById('est-zona')?.value || '';
   const ruta = document.getElementById('est-ruta')?.value || '';
 
@@ -2929,7 +3092,7 @@ function actualizarEnlaceSuperiorEstructura() {
 function actualizarPreviewFolioEstructura() {
   const badge = document.getElementById('preview-folio-estructura');
   if (!badge) return;
-  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   const editId = document.getElementById('est-id')?.value;
   if (editId) {
     badge.textContent = `Folio: ${construirFolioEstructura(rol, editId)}`;
@@ -2940,16 +3103,41 @@ function actualizarPreviewFolioEstructura() {
 }
 
 function alCambiarRolEstructura() {
-  const rol = document.getElementById('est-rol').value;
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+  const grupoZona = document.getElementById('grupo-est-zona');
+  const inputZona = document.getElementById('est-zona');
   const grupoRuta = document.getElementById('grupo-est-ruta');
   const inputRuta = document.getElementById('est-ruta');
-  if (rol === 'Coordinador de Zona') {
-    grupoRuta.classList.add('oculto');
-    inputRuta.required = false;
-  } else {
-    grupoRuta.classList.remove('oculto');
-    inputRuta.required = true;
+  const grupoRegional = document.getElementById('grupo-est-zonas-regional');
+  const grupoSecciones = document.getElementById('grupo-est-secciones');
+
+  if (rol === 'Coordinador Regional') {
+    if (grupoZona) grupoZona.classList.add('oculto');
+    if (inputZona) inputZona.required = false;
+    if (grupoRuta) grupoRuta.classList.add('oculto');
+    if (inputRuta) inputRuta.required = false;
+    if (grupoRegional) grupoRegional.classList.remove('oculto');
+    if (grupoSecciones) grupoSecciones.classList.add('oculto');
+
+    renderizarChipsZonasRegional();
+    actualizarEnlaceSuperiorEstructura();
+    actualizarPreviewFolioEstructura();
+    return;
   }
+
+  if (grupoRegional) grupoRegional.classList.add('oculto');
+  if (grupoZona) grupoZona.classList.remove('oculto');
+  if (inputZona) inputZona.required = true;
+  if (grupoSecciones) grupoSecciones.classList.remove('oculto');
+
+  if (rol === 'Coordinador de Zona') {
+    if (grupoRuta) grupoRuta.classList.add('oculto');
+    if (inputRuta) inputRuta.required = false;
+  } else {
+    if (grupoRuta) grupoRuta.classList.remove('oculto');
+    if (inputRuta) inputRuta.required = true;
+  }
+
   seccionesSeleccionadasEst.clear();
   poblarZonasDisponiblesEstructura(false);
   actualizarPreviewFolioEstructura();
@@ -2961,7 +3149,7 @@ function alCambiarZonaEstructura() {
 }
 
 function alCambiarRutaEstructura() {
-  const rol = document.getElementById('est-rol')?.value || 'Coordinador de Zona';
+  const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
   seccionesSeleccionadasEst.clear();
   if (rol === 'Coordinador de Ruta') {
     obtenerSeccionesDisponiblesActuales().forEach(sec => seccionesSeleccionadasEst.add(sec));
@@ -2994,10 +3182,12 @@ function renderizarChipsSeccionesEstructura() {
   const grid = document.getElementById('grid-secciones-estructura');
   if (!grid) return;
 
+  const rolActual = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+  if (rolActual === 'Coordinador Regional') return;
+
   const disponibles = obtenerSeccionesDisponiblesActuales();
   const setDisponibles = new Set(disponibles);
 
-  // Limpiar cualquier sección que ya no pertenezca a las disponibles de esta zona/ruta
   Array.from(seccionesSeleccionadasEst).forEach(sec => {
     if (!setDisponibles.has(sec)) {
       seccionesSeleccionadasEst.delete(sec);
@@ -3039,7 +3229,12 @@ async function cargarEstructura() {
   if (res.ok) {
     cacheEstructura = await res.json();
     renderizarEstructura();
-    poblarZonasDisponiblesEstructura(true);
+    const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+    if (rol === 'Coordinador Regional') {
+      renderizarChipsZonasRegional();
+    } else {
+      poblarZonasDisponiblesEstructura(true);
+    }
     actualizarEnlaceSuperiorEstructura();
     actualizarPreviewFolioEstructura();
   }
@@ -3051,7 +3246,11 @@ function obtenerEstructuraFiltrada() {
   const fBusq = (document.getElementById('filtro-est-busqueda')?.value || '').trim().toUpperCase();
 
   return cacheEstructura.filter(e => {
-    if (fZona && String(e.zona) !== fZona) return false;
+    if (fZona) {
+      const zFiltro = Number(fZona);
+      const zonasReg = parsearZonasRegistro(e);
+      if (Number(e.zona) !== zFiltro && !zonasReg.includes(zFiltro)) return false;
+    }
     if (fRol) {
       if (fRol === 'Jefe de Sección') {
         if (e.rol !== 'Jefe de Sección' && e.rol !== 'Coordinador de Sección') return false;
@@ -3060,7 +3259,7 @@ function obtenerEstructuraFiltrada() {
       }
     }
     const folio = e.folio || construirFolioEstructura(e.rol, e.id);
-    if (fBusq && !`${folio} ${e.nombres} ${e.apellidos} ${e.curp || ''} ${e.clave_elector || ''} ${e.correo || ''} ${e.seccion} ${e.seccion_ine || ''} ${e.localidad}`.toUpperCase().includes(fBusq)) return false;
+    if (fBusq && !`${folio} ${e.nombres} ${e.apellidos} ${e.curp || ''} ${e.clave_elector || ''} ${e.correo || ''} ${e.zonas || e.zona} ${e.seccion} ${e.seccion_ine || ''} ${e.localidad}`.toUpperCase().includes(fBusq)) return false;
     return true;
   });
 }
@@ -3097,17 +3296,25 @@ function renderizarEstructura() {
     const folio = construirFolioEstructura(e.rol, e.id);
     const jerarquia = obtenerCadenaJerarquicaRegistro(e);
     const secIne = e.seccion_ine || '-';
-    let supHtml = '<span style="color:#6b7280;">Nivel máximo de zona</span>';
-    if (jerarquia.rol === 'Coordinador de Ruta' && jerarquia.coordZona) {
-      supHtml = `${jerarquia.coordZona.nombre}<br><small style="color:#6b7280;">${jerarquia.coordZona.cargo}</small>`;
+    const zonasReg = parsearZonasRegistro(e);
+
+    const etiquetaZonaRuta = e.rol === 'Coordinador Regional'
+      ? `<strong>${zonasReg.map(z => `Zona ${z}`).join(', ')}</strong><br><small style="color:#6b7280;">Coordinación Regional</small>`
+      : `<strong>Zona ${e.zona}</strong><br><small style="color:#6b7280;">${e.ruta ? 'Ruta ' + e.ruta : 'Todas las rutas'}</small>`;
+
+    let supHtml = '<span style="color:#6b7280;">Nivel máximo regional</span>';
+    if (jerarquia.rol === 'Coordinador de Zona') {
+      supHtml = `<strong>Regional:</strong> ${jerarquia.coordRegional?.nombre || '-'}`;
+    } else if (jerarquia.rol === 'Coordinador de Ruta') {
+      supHtml = `<strong>Zona:</strong> ${jerarquia.coordZona?.nombre || '-'}<br><small style="color:#6b7280;"><strong>Regional:</strong> ${jerarquia.coordRegional?.nombre || '-'}</small>`;
     } else if (jerarquia.rol === 'Jefe de Sección') {
-      supHtml = `<strong>Ruta:</strong> ${jerarquia.coordRuta?.nombre || '-'}<br><small style="color:#6b7280;"><strong>Zona:</strong> ${jerarquia.coordZona?.nombre || '-'}</small>`;
+      supHtml = `<strong>Ruta:</strong> ${jerarquia.coordRuta?.nombre || '-'}<br><small style="color:#6b7280;"><strong>Zona:</strong> ${jerarquia.coordZona?.nombre || '-'} · <strong>Reg:</strong> ${jerarquia.coordRegional?.nombre || '-'}</small>`;
     }
 
     return `
       <tr>
         <td><strong>${folio}</strong></td>
-        <td><strong>Zona ${e.zona}</strong><br><small style="color:#6b7280;">${e.ruta ? 'Ruta ' + e.ruta : 'Todas las rutas'}</small></td>
+        <td>${etiquetaZonaRuta}</td>
         <td><span class="badge badge-morado">${e.rol}</span></td>
         <td><strong>INE:</strong> ${secIne}<br><small style="color:#6b7280;"><strong>Asig:</strong> ${e.seccion || '-'}</small></td>
         <td>
@@ -3142,30 +3349,48 @@ async function enviarRegistroEstructura() {
 
   const id = String(document.getElementById('est-id').value || '').trim();
   const rol = document.getElementById('est-rol').value;
-  const zonaVal = document.getElementById('est-zona').value;
-  const rutaVal = document.getElementById('est-ruta').value;
   const secIne = String(document.getElementById('est-seccion-principal').value || '').trim().padStart(4, '0');
 
-  if (!zonaVal) {
-    alert('Selecciona una Zona armada disponible.');
-    return null;
-  }
+  let zonaPrincipal = document.getElementById('est-zona').value;
+  let zonasArr = [];
+  let rutaFinal = null;
+  let secciones = [];
 
-  if (rol !== 'Coordinador de Zona' && !rutaVal) {
-    alert('Selecciona una Ruta disponible en esta Zona.');
-    return null;
-  }
+  if (rol === 'Coordinador Regional') {
+    zonasArr = Array.from(zonasRegionalSeleccionadasEst).map(Number).sort((a, b) => a - b);
+    if (zonasArr.length === 0) {
+      alert('Selecciona al menos una Zona armada para el Coordinador Regional.');
+      return null;
+    }
+    zonaPrincipal = zonasArr[0];
+    secciones = obtenerSeccionesDisponiblesActuales();
+  } else {
+    if (!zonaPrincipal) {
+      alert('Selecciona una Zona armada disponible.');
+      return null;
+    }
+    zonasArr = [Number(zonaPrincipal)];
 
-  const disponiblesSet = new Set(obtenerSeccionesDisponiblesActuales());
-  let secciones = Array.from(seccionesSeleccionadasEst).filter(s => disponiblesSet.has(s)).sort();
+    const rutaVal = document.getElementById('est-ruta').value;
+    if (rol !== 'Coordinador de Zona') {
+      if (!rutaVal) {
+        alert('Selecciona una Ruta disponible en esta Zona.');
+        return null;
+      }
+      rutaFinal = rutaVal;
+    }
 
-  if (secciones.length === 0 && (rol === 'Coordinador de Zona' || rol === 'Coordinador de Ruta')) {
-    secciones = Array.from(disponiblesSet).sort();
-  }
+    const disponiblesSet = new Set(obtenerSeccionesDisponiblesActuales());
+    secciones = Array.from(seccionesSeleccionadasEst).filter(s => disponiblesSet.has(s)).sort();
 
-  if (secciones.length === 0) {
-    alert('Selecciona al menos una sección disponible en la cuadrícula.');
-    return null;
+    if (secciones.length === 0 && (rol === 'Coordinador de Zona' || rol === 'Coordinador de Ruta')) {
+      secciones = Array.from(disponiblesSet).sort();
+    }
+
+    if (secciones.length === 0) {
+      alert('Selecciona al menos una sección disponible en la cuadrícula.');
+      return null;
+    }
   }
 
   const apPaterno = snapshotEscaneoEstructura?.apellido_paterno || document.getElementById('est-apellido-paterno').value;
@@ -3176,8 +3401,9 @@ async function enviarRegistroEstructura() {
 
   const payload = {
     rol,
-    zona: zonaVal,
-    ruta: rol === 'Coordinador de Zona' ? null : (rutaVal || null),
+    zona: zonaPrincipal,
+    zonas: zonasArr,
+    ruta: rutaFinal,
     secciones,
     seccion_ine: secIne,
     curp,
@@ -3269,7 +3495,7 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   const anchoUtil = anchoPagina - margenX * 2;
 
   const folio = esVacia
-    ? 'CZ / CR / JS - 2027 - ________'
+    ? 'CRE / CZ / CR / JS - 2027 - ______'
     : construirFolioEstructura(reg.rol, reg.id);
 
   const fechaTexto = esVacia
@@ -3279,7 +3505,7 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
         : new Date().toLocaleDateString('es-MX', { year: 'numeric', month: '2-digit', day: '2-digit' }));
 
   const jerarquia = esVacia
-    ? { rol: 'VACIA', coordZona: null, coordRuta: null }
+    ? { rol: 'VACIA', coordRegional: null, coordZona: null, coordRuta: null }
     : obtenerCadenaJerarquicaRegistro(reg);
 
   const nombreCompleto = esVacia
@@ -3292,12 +3518,17 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   const claveElectorTexto = esVacia ? '' : (String(reg.clave_elector || '').trim() || '-');
 
   const rolNormalizado = jerarquia.rol;
+  const zonasReg = esVacia ? [] : parsearZonasRegistro(reg);
+
   let etiquetaTerritorialRol = 'ZONA ASIGNADA:';
   let valorTerritorialRol = `ZONA ${reg.zona || '-'}`;
 
   if (esVacia) {
-    etiquetaTerritorialRol = 'ZONA / RUTA / SECCIÓN ASIGNADA:';
+    etiquetaTerritorialRol = 'ZONA(S) / RUTA / SECCIÓN ASIGNADA:';
     valorTerritorialRol = '';
+  } else if (rolNormalizado === 'Coordinador Regional') {
+    etiquetaTerritorialRol = 'ZONAS COORDINADAS:';
+    valorTerritorialRol = zonasReg.length > 0 ? zonasReg.map(z => `ZONA ${z}`).join(', ') : 'SIN ZONAS ASIGNADAS';
   } else if (rolNormalizado === 'Coordinador de Ruta') {
     etiquetaTerritorialRol = 'RUTA ASIGNADA:';
     valorTerritorialRol = reg.ruta ? `RUTA ${reg.ruta}` : 'SIN RUTA ASIGNADA';
@@ -3311,9 +3542,9 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   doc.setLineWidth(0.4);
   doc.rect(8, 8, anchoPagina - 16, altoPagina - 16, 'S');
 
-  // 1. ENCABEZADO CON LOGO DEL PARTIDO A LA DERECHA (SIN ESPACIO DE LOGO IZQUIERDO NI TEXTO PROYECTO CHELO CANO)
+  // 1. ENCABEZADO CON LOGO DEL PARTIDO A LA IZQUIERDA
   let y = 10;
-  const altoHeaderBox = 22;
+  const altoHeaderBox = 20;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(107, 33, 168);
   doc.setLineWidth(0.55);
@@ -3324,58 +3555,59 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   doc.setFillColor(249, 115, 22);
   doc.rect(margenX + anchoUtil / 2, y + altoHeaderBox - 2.2, anchoUtil / 2, 2.2, 'F');
 
-  const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
+  // Logo del partido colocado en el extremo izquierdo
+  const dimPar = calcularDimensionesLogo(logos.partido, 34, 15);
   if (dimPar) {
-    doc.addImage(logos.partido.dataUrl, 'PNG', margenX + anchoUtil - 4 - dimPar.ancho, y + (altoHeaderBox - 2.2 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+    doc.addImage(logos.partido.dataUrl, 'PNG', margenX + 4, y + (altoHeaderBox - 2.2 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
   }
 
   doc.setTextColor(59, 7, 100);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12.5);
-  doc.text('CÉDULA DE ACTIVISMO Y MOVILIZACIÓN', anchoPagina / 2, y + 7.8, { align: 'center' });
+  doc.setFontSize(12.2);
+  doc.text('CÉDULA DE ACTIVISMO Y MOVILIZACIÓN', anchoPagina / 2, y + 7.2, { align: 'center' });
 
   doc.setTextColor(234, 88, 12);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('MOVIMIENTO CIUDADANO', anchoPagina / 2, y + 13.4, { align: 'center' });
+  doc.setFontSize(9.8);
+  doc.text('MOVIMIENTO CIUDADANO', anchoPagina / 2, y + 12.5, { align: 'center' });
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text('ESTRUCTURA TERRITORIAL PRINCIPAL · CUNDUACÁN, TABASCO', anchoPagina / 2, y + 18.2, { align: 'center' });
+  doc.setFontSize(7.8);
+  doc.text('ESTRUCTURA TERRITORIAL PRINCIPAL · CUNDUACÁN, TABASCO', anchoPagina / 2, y + 16.8, { align: 'center' });
 
   // 2. BARRA DE FECHA Y FOLIO POR ROL
   y += altoHeaderBox + 2;
   doc.setFillColor(255, 247, 237);
   doc.setDrawColor(249, 115, 22);
   doc.setLineWidth(0.4);
-  doc.roundedRect(margenX, y, anchoUtil, 8.2, 1.5, 1.5, 'FD');
+  doc.roundedRect(margenX, y, anchoUtil, 7.8, 1.5, 1.5, 'FD');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.2);
+  doc.setFontSize(9);
   doc.setTextColor(59, 7, 100);
-  doc.text(`FOLIO: ${folio}`, margenX + 4, y + 5.4);
+  doc.text(`FOLIO: ${folio}`, margenX + 4, y + 5.1);
 
   doc.setTextColor(234, 88, 12);
-  doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 5.4, { align: 'right' });
+  doc.text(`FECHA: ${fechaTexto}`, margenX + anchoUtil - 4, y + 5.1, { align: 'right' });
 
   // 3. SECCIÓN I: DATOS PERSONALES DEL INTEGRANTE
-  y += 10.5;
+  y += 10;
   doc.setFillColor(59, 7, 100);
-  doc.rect(margenX, y, anchoUtil, 6, 'F');
+  doc.rect(margenX, y, anchoUtil, 5.8, 'F');
   doc.setFillColor(249, 115, 22);
-  doc.rect(margenX, y, 3, 6, 'F');
+  doc.rect(margenX, y, 3, 5.8, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.text('I. DATOS PERSONALES DEL INTEGRANTE', margenX + 5, y + 4.2);
+  doc.setFontSize(8.6);
+  doc.text('I. DATOS PERSONALES DEL INTEGRANTE', margenX + 5, y + 4.1);
 
-  y += 6;
+  y += 5.8;
   doc.setDrawColor(192, 132, 252);
   doc.setLineWidth(0.3);
   const tercio = anchoUtil / 3;
   const mitad = anchoUtil / 2;
-  const altoCelda = 9.5;
+  const altoCelda = 9;
 
   // Fila 1: Apellido Paterno / Apellido Materno / Nombre(s)
   doc.rect(margenX, y, tercio, altoCelda, 'S');
@@ -3384,18 +3616,18 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.text('APELLIDO PATERNO:', margenX + 2.2, y + 3.1);
-  doc.text('APELLIDO MATERNO:', margenX + tercio + 2.2, y + 3.1);
-  doc.text('NOMBRE(S):', margenX + tercio * 2 + 2.2, y + 3.1);
+  doc.setFontSize(6.4);
+  doc.text('APELLIDO PATERNO:', margenX + 2.2, y + 3);
+  doc.text('APELLIDO MATERNO:', margenX + tercio + 2.2, y + 3);
+  doc.text('NOMBRE(S):', margenX + tercio * 2 + 2.2, y + 3);
 
   if (!esVacia) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.8);
-    doc.text(reg.apellido_paterno || '-', margenX + 2.2, y + 7.6);
-    doc.text(reg.apellido_materno || '-', margenX + tercio + 2.2, y + 7.6);
-    doc.text(reg.nombres || '-', margenX + tercio * 2 + 2.2, y + 7.6);
+    doc.setFontSize(8.6);
+    doc.text(reg.apellido_paterno || '-', margenX + 2.2, y + 7.3);
+    doc.text(reg.apellido_materno || '-', margenX + tercio + 2.2, y + 7.3);
+    doc.text(reg.nombres || '-', margenX + tercio * 2 + 2.2, y + 7.3);
   }
 
   // Fila 2: Fecha de Nacimiento / Teléfono / Correo Electrónico
@@ -3406,37 +3638,37 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.text('FECHA DE NACIMIENTO:', margenX + 2.2, y + 3.1);
-  doc.text('TELÉFONO DE CONTACTO:', margenX + tercio + 2.2, y + 3.1);
-  doc.text('CORREO ELECTRÓNICO:', margenX + tercio * 2 + 2.2, y + 3.1);
+  doc.setFontSize(6.4);
+  doc.text('FECHA DE NACIMIENTO:', margenX + 2.2, y + 3);
+  doc.text('TELÉFONO DE CONTACTO:', margenX + tercio + 2.2, y + 3);
+  doc.text('CORREO ELECTRÓNICO:', margenX + tercio * 2 + 2.2, y + 3);
 
   if (!esVacia) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.8);
-    doc.text(reg.fecha_nacimiento || '-', margenX + 2.2, y + 7.6);
-    doc.text(reg.telefono || '-', margenX + tercio + 2.2, y + 7.6);
+    doc.setFontSize(8.6);
+    doc.text(reg.fecha_nacimiento || '-', margenX + 2.2, y + 7.3);
+    doc.text(reg.telefono || '-', margenX + tercio + 2.2, y + 7.3);
 
     const correoTexto = String(reg.correo || '').trim() || '-';
-    doc.setFontSize(correoTexto.length > 26 ? 7.2 : 8.4);
+    doc.setFontSize(correoTexto.length > 26 ? 7.1 : 8.3);
     const correoLineas = doc.splitTextToSize(correoTexto, tercio - 4);
-    doc.text(correoLineas[0] || '-', margenX + tercio * 2 + 2.2, y + 7.6);
+    doc.text(correoLineas[0] || '-', margenX + tercio * 2 + 2.2, y + 7.3);
   }
 
   // 4. SECCIÓN II: DATOS ELECTORALES (INE), UBICACIÓN Y ADSCRIPCIÓN TERRITORIAL
-  y += altoCelda + 2.5;
+  y += altoCelda + 2.2;
   doc.setFillColor(107, 33, 168);
-  doc.rect(margenX, y, anchoUtil, 6, 'F');
+  doc.rect(margenX, y, anchoUtil, 5.8, 'F');
   doc.setFillColor(249, 115, 22);
-  doc.rect(margenX, y, 3, 6, 'F');
+  doc.rect(margenX, y, 3, 5.8, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.text('II. DATOS ELECTORALES (INE), UBICACIÓN Y ADSCRIPCIÓN TERRITORIAL', margenX + 5, y + 4.2);
+  doc.setFontSize(8.6);
+  doc.text('II. DATOS ELECTORALES (INE), UBICACIÓN Y ADSCRIPCIÓN TERRITORIAL', margenX + 5, y + 4.1);
 
   // Fila 1 de Sec II: CURP / Clave de Elector / Sección Electoral (INE)
-  y += 6;
+  y += 5.8;
   doc.setDrawColor(192, 132, 252);
   doc.rect(margenX, y, tercio, altoCelda, 'S');
   doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
@@ -3444,87 +3676,96 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.text('CURP:', margenX + 2.2, y + 3.1);
-  doc.text('CLAVE DE ELECTOR:', margenX + tercio + 2.2, y + 3.1);
-  doc.text('SECCIÓN ELECTORAL (INE):', margenX + tercio * 2 + 2.2, y + 3.1);
+  doc.setFontSize(6.4);
+  doc.text('CURP:', margenX + 2.2, y + 3);
+  doc.text('CLAVE DE ELECTOR:', margenX + tercio + 2.2, y + 3);
+  doc.text('SECCIÓN ELECTORAL (INE):', margenX + tercio * 2 + 2.2, y + 3);
 
   if (!esVacia) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.3);
-    doc.text(curpTexto, margenX + 2.2, y + 7.6);
-    doc.text(claveElectorTexto, margenX + tercio + 2.2, y + 7.6);
-    doc.setFontSize(9);
-    doc.text(seccionINE, margenX + tercio * 2 + 2.2, y + 7.6);
+    doc.setFontSize(8.2);
+    doc.text(curpTexto, margenX + 2.2, y + 7.3);
+    doc.text(claveElectorTexto, margenX + tercio + 2.2, y + 7.3);
+    doc.setFontSize(8.8);
+    doc.text(seccionINE, margenX + tercio * 2 + 2.2, y + 7.3);
   }
 
   // Fila 2 de Sec II: Domicilio INE
   y += altoCelda;
-  doc.rect(margenX, y, anchoUtil, 10, 'S');
+  doc.rect(margenX, y, anchoUtil, 9.5, 'S');
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.text('DOMICILIO INE:', margenX + 2.2, y + 3.1);
+  doc.setFontSize(6.4);
+  doc.text('DOMICILIO INE:', margenX + 2.2, y + 3);
 
   if (!esVacia) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.4);
+    doc.setFontSize(8.2);
     const domLineas = doc.splitTextToSize(reg.localidad || '-', anchoUtil - 4.5);
-    doc.text(domLineas.slice(0, 2), margenX + 2.2, y + 7.4);
+    doc.text(domLineas.slice(0, 2), margenX + 2.2, y + 7);
   }
 
   // Fila 3 de Sec II: Municipio / Código Postal / Rol en la Estructura
-  y += 10;
+  y += 9.5;
   doc.rect(margenX, y, tercio, altoCelda, 'S');
   doc.rect(margenX + tercio, y, tercio, altoCelda, 'S');
   doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'S');
 
   doc.setTextColor(107, 33, 168);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.text('MUNICIPIO:', margenX + 2.2, y + 3.1);
-  doc.text('CÓDIGO POSTAL:', margenX + tercio + 2.2, y + 3.1);
+  doc.setFontSize(6.4);
+  doc.text('MUNICIPIO:', margenX + 2.2, y + 3);
+  doc.text('CÓDIGO POSTAL:', margenX + tercio + 2.2, y + 3);
   doc.setTextColor(234, 88, 12);
-  doc.text('ROL EN LA ESTRUCTURA:', margenX + tercio * 2 + 2.2, y + 3.1);
+  doc.text('ROL EN LA ESTRUCTURA:', margenX + tercio * 2 + 2.2, y + 3);
 
   if (!esVacia) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.8);
-    doc.text(reg.municipio || 'CUNDUACAN', margenX + 2.2, y + 7.6);
-    doc.text(reg.codigo_postal || '-', margenX + tercio + 2.2, y + 7.6);
+    doc.setFontSize(8.6);
+    doc.text(reg.municipio || 'CUNDUACAN', margenX + 2.2, y + 7.3);
+    doc.text(reg.codigo_postal || '-', margenX + tercio + 2.2, y + 7.3);
     doc.setTextColor(59, 7, 100);
     doc.setFont('helvetica', 'bold');
-    doc.text(rolNormalizado.toUpperCase(), margenX + tercio * 2 + 2.2, y + 7.6);
+    doc.text(rolNormalizado.toUpperCase(), margenX + tercio * 2 + 2.2, y + 7.3);
   }
 
-  // Fila 4 de Sec II: Adscripción Territorial según Rol + Superiores Jerárquicos
+  // Fila 4 (y 5 según profundidad) de Sec II: Adscripción Territorial y Cadena Completa de Superiores Jerárquicos
   y += altoCelda;
   if (esVacia) {
     doc.setFillColor(250, 247, 255);
-    doc.rect(margenX, y, tercio, altoCelda, 'FD');
-    doc.rect(margenX + tercio, y, tercio, altoCelda, 'FD');
-    doc.rect(margenX + tercio * 2, y, tercio, altoCelda, 'FD');
+    doc.rect(margenX, y, mitad, altoCelda, 'FD');
+    doc.setFillColor(255, 247, 237);
+    doc.rect(margenX + mitad, y, mitad, altoCelda, 'FD');
     doc.setTextColor(234, 88, 12);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.2);
-    doc.text('ZONA / RUTA / SECCIÓN ASIGNADA:', margenX + 2.2, y + 3.1);
+    doc.text('ZONA(S) / RUTA / SECCIÓN ASIGNADA:', margenX + 2.2, y + 3);
     doc.setTextColor(107, 33, 168);
-    doc.text('COORDINADOR DE RUTA (SI APLICA):', margenX + tercio + 2.2, y + 3.1);
-    doc.text('COORDINADOR DE ZONA (SI APLICA):', margenX + tercio * 2 + 2.2, y + 3.1);
-  } else if (rolNormalizado === 'Coordinador de Zona') {
+    doc.text('COORDINADOR DE RUTA (SI APLICA):', margenX + mitad + 2.2, y + 3);
+    y += altoCelda;
+
+    doc.setFillColor(255, 247, 237);
+    doc.rect(margenX, y, mitad, altoCelda, 'FD');
+    doc.rect(margenX + mitad, y, mitad, altoCelda, 'FD');
+    doc.text('COORDINADOR DE ZONA (SI APLICA):', margenX + 2.2, y + 3);
+    doc.text('COORDINADOR REGIONAL (SI APLICA):', margenX + mitad + 2.2, y + 3);
+    y += altoCelda;
+  } else if (rolNormalizado === 'Coordinador Regional') {
     doc.setFillColor(250, 247, 255);
     doc.rect(margenX, y, anchoUtil, altoCelda, 'FD');
     doc.setTextColor(234, 88, 12);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3.1);
+    doc.setFontSize(6.4);
+    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3);
     doc.setTextColor(59, 7, 100);
-    doc.setFontSize(9);
-    doc.text(valorTerritorialRol, margenX + 2.2, y + 7.6);
-  } else if (rolNormalizado === 'Coordinador de Ruta') {
+    doc.setFontSize(8.6);
+    const zonasLine = doc.splitTextToSize(valorTerritorialRol, anchoUtil - 4.5);
+    doc.text(zonasLine[0] || valorTerritorialRol, margenX + 2.2, y + 7.3);
+    y += altoCelda;
+  } else if (rolNormalizado === 'Coordinador de Zona') {
     doc.setFillColor(250, 247, 255);
     doc.rect(margenX, y, mitad, altoCelda, 'FD');
     doc.setFillColor(255, 247, 237);
@@ -3532,17 +3773,17 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 
     doc.setTextColor(234, 88, 12);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3.1);
-    doc.text(`${(jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA').toUpperCase()} ASIGNADO:`, margenX + mitad + 2.2, y + 3.1);
+    doc.setFontSize(6.4);
+    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3);
+    doc.text('COORDINADOR REGIONAL ASIGNADO:', margenX + mitad + 2.2, y + 3);
 
     doc.setTextColor(59, 7, 100);
-    doc.setFontSize(8.8);
-    doc.text(valorTerritorialRol, margenX + 2.2, y + 7.6);
-    const nomZonaLine = doc.splitTextToSize((jerarquia.coordZona?.nombre || '-').toUpperCase(), mitad - 4.5);
-    doc.text(nomZonaLine[0] || '-', margenX + mitad + 2.2, y + 7.6);
-  } else {
-    // Jefe de Sección: Sección Asignada | Coordinador de Ruta | Coordinador de Zona
+    doc.setFontSize(8.6);
+    doc.text(valorTerritorialRol, margenX + 2.2, y + 7.3);
+    const nomRegLine = doc.splitTextToSize((jerarquia.coordRegional?.nombre || '-').toUpperCase(), mitad - 4.5);
+    doc.text(nomRegLine[0] || '-', margenX + mitad + 2.2, y + 7.3);
+    y += altoCelda;
+  } else if (rolNormalizado === 'Coordinador de Ruta') {
     doc.setFillColor(250, 247, 255);
     doc.rect(margenX, y, tercio, altoCelda, 'FD');
     doc.setFillColor(255, 247, 237);
@@ -3551,53 +3792,91 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 
     doc.setTextColor(234, 88, 12);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.3);
-    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3.1);
-    doc.text(`${(jerarquia.coordRuta?.cargo || 'COORDINADOR DE RUTA').toUpperCase()}:`, margenX + tercio + 2.2, y + 3.1);
-    doc.text(`${(jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA').toUpperCase()}:`, margenX + tercio * 2 + 2.2, y + 3.1);
+    doc.setFontSize(6.2);
+    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3);
+    doc.text(`${(jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA').toUpperCase()}:`, margenX + tercio + 2.2, y + 3);
+    doc.text('COORDINADOR REGIONAL:', margenX + tercio * 2 + 2.2, y + 3);
 
     doc.setTextColor(59, 7, 100);
-    doc.setFontSize(8.1);
-    const secAsigLine = doc.splitTextToSize(valorTerritorialRol, tercio - 4);
-    const nomRutaLine = doc.splitTextToSize((jerarquia.coordRuta?.nombre || '-').toUpperCase(), tercio - 4);
+    doc.setFontSize(8);
     const nomZonaLine = doc.splitTextToSize((jerarquia.coordZona?.nombre || '-').toUpperCase(), tercio - 4);
-    doc.text(secAsigLine[0] || valorTerritorialRol, margenX + 2.2, y + 7.6);
-    doc.text(nomRutaLine[0] || '-', margenX + tercio + 2.2, y + 7.6);
-    doc.text(nomZonaLine[0] || '-', margenX + tercio * 2 + 2.2, y + 7.6);
+    const nomRegLine = doc.splitTextToSize((jerarquia.coordRegional?.nombre || '-').toUpperCase(), tercio - 4);
+    doc.text(valorTerritorialRol, margenX + 2.2, y + 7.3);
+    doc.text(nomZonaLine[0] || '-', margenX + tercio + 2.2, y + 7.3);
+    doc.text(nomRegLine[0] || '-', margenX + tercio * 2 + 2.2, y + 7.3);
+    y += altoCelda;
+  } else {
+    // Jefe de Sección: 2 filas de 2 columnas para mostrar Sección Asignada + los 3 superiores jerárquicos
+    doc.setFillColor(250, 247, 255);
+    doc.rect(margenX, y, mitad, altoCelda, 'FD');
+    doc.setFillColor(255, 247, 237);
+    doc.rect(margenX + mitad, y, mitad, altoCelda, 'FD');
+
+    doc.setTextColor(234, 88, 12);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.3);
+    doc.text(etiquetaTerritorialRol, margenX + 2.2, y + 3);
+    doc.text(`${(jerarquia.coordRuta?.cargo || 'COORDINADOR DE RUTA').toUpperCase()}:`, margenX + mitad + 2.2, y + 3);
+
+    doc.setTextColor(59, 7, 100);
+    doc.setFontSize(8.3);
+    const secAsigLine = doc.splitTextToSize(valorTerritorialRol, mitad - 4.5);
+    const nomRutaLine = doc.splitTextToSize((jerarquia.coordRuta?.nombre || '-').toUpperCase(), mitad - 4.5);
+    doc.text(secAsigLine[0] || valorTerritorialRol, margenX + 2.2, y + 7.3);
+    doc.text(nomRutaLine[0] || '-', margenX + mitad + 2.2, y + 7.3);
+    y += altoCelda;
+
+    doc.setFillColor(255, 247, 237);
+    doc.rect(margenX, y, mitad, altoCelda, 'FD');
+    doc.rect(margenX + mitad, y, mitad, altoCelda, 'FD');
+
+    doc.setTextColor(234, 88, 12);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.3);
+    doc.text(`${(jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA').toUpperCase()}:`, margenX + 2.2, y + 3);
+    doc.text('COORDINADOR REGIONAL:', margenX + mitad + 2.2, y + 3);
+
+    doc.setTextColor(59, 7, 100);
+    doc.setFontSize(8.3);
+    const nomZonaLine = doc.splitTextToSize((jerarquia.coordZona?.nombre || '-').toUpperCase(), mitad - 4.5);
+    const nomRegLine = doc.splitTextToSize((jerarquia.coordRegional?.nombre || '-').toUpperCase(), mitad - 4.5);
+    doc.text(nomZonaLine[0] || '-', margenX + 2.2, y + 7.3);
+    doc.text(nomRegLine[0] || '-', margenX + mitad + 2.2, y + 7.3);
+    y += altoCelda;
   }
 
   // 5. SECCIÓN III: DECLARACIÓN DE COMPROMISO (AJUSTADA PARA 1 SOLA HOJA CARTA)
-  y += altoCelda + 2.5;
+  y += 2.2;
   doc.setFillColor(234, 88, 12);
-  doc.rect(margenX, y, anchoUtil, 6, 'F');
+  doc.rect(margenX, y, anchoUtil, 5.8, 'F');
   doc.setFillColor(59, 7, 100);
-  doc.rect(margenX, y, 3, 6, 'F');
+  doc.rect(margenX, y, 3, 5.8, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.text('III. DECLARACIÓN DE COMPROMISO Y PARTICIPACIÓN CIUDADANA', margenX + 5, y + 4.2);
+  doc.setFontSize(8.6);
+  doc.text('III. DECLARACIÓN DE COMPROMISO Y PARTICIPACIÓN CIUDADANA', margenX + 5, y + 4.1);
 
-  y += 6;
+  y += 5.8;
   const firmaY = altoPagina - 41;
-  const altoCajaCompromiso = firmaY - y - 12;
+  const altoCajaCompromiso = firmaY - y - 11.5;
 
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(233, 213, 255);
   doc.setLineWidth(0.35);
   doc.rect(margenX, y, anchoUtil, altoCajaCompromiso, 'FD');
 
-  let yTexto = y + 5;
+  let yTexto = y + 4.8;
   doc.setTextColor(31, 41, 55);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.8);
+  doc.setFontSize(8.6);
 
   const textoDeclaracion = (document.getElementById('est-declaracion-txt')?.value || DECLARACION_COMPROMISO_DEFAULT).trim();
   const parrafos = textoDeclaracion.split('\n').map(p => p.trim()).filter(Boolean);
 
   const totalLineasAprox = parrafos.reduce((acc, p) => acc + doc.splitTextToSize(p, anchoUtil - 9).length, 0);
-  const espacioDisponible = altoCajaCompromiso - 8;
-  const pasoLinea = Math.min(4.7, Math.max(3.5, espacioDisponible / Math.max(1, totalLineasAprox + parrafos.length * 0.4)));
-  const gapParrafo = Math.min(1.9, Math.max(1.0, pasoLinea * 0.36));
+  const espacioDisponible = altoCajaCompromiso - 7.5;
+  const pasoLinea = Math.min(4.6, Math.max(3.4, espacioDisponible / Math.max(1, totalLineasAprox + parrafos.length * 0.4)));
+  const gapParrafo = Math.min(1.8, Math.max(0.95, pasoLinea * 0.35));
 
   parrafos.forEach(p => {
     const lineas = doc.splitTextToSize(p, anchoUtil - 9);
@@ -3605,64 +3884,91 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
     yTexto += lineas.length * pasoLinea + gapParrafo;
   });
 
-  // 6. SECCIÓN IV: BLOQUE DE FIRMAS SEGÚN ROL JERÁRQUICO
+  // 6. SECCIÓN IV: BLOQUE DE FIRMAS SEGÚN CADENA JERÁRQUICA
   function dibujarColumnaFirma(xInicio, anchoCol, nombreFirma, cargoFirma, esNaranja = false) {
     doc.setDrawColor(esNaranja ? 234 : 59, esNaranja ? 88 : 7, esNaranja ? 12 : 100);
-    doc.setLineWidth(0.45);
-    doc.line(xInicio + 2, firmaY, xInicio + anchoCol - 2, firmaY);
+    doc.setLineWidth(0.42);
+    doc.line(xInicio + 1.5, firmaY, xInicio + anchoCol - 1.5, firmaY);
 
     if (nombreFirma) {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(nombreFirma.length > 28 ? 7.2 : 8.1);
+      doc.setFontSize(anchoCol < 50 ? 6.6 : (nombreFirma.length > 26 ? 7.2 : 8.0));
       doc.setTextColor(59, 7, 100);
-      const nomLineas = doc.splitTextToSize(nombreFirma.toUpperCase(), anchoCol - 3);
-      doc.text(nomLineas[0] || '', xInicio + anchoCol / 2, firmaY + 4.2, { align: 'center' });
+      const nomLineas = doc.splitTextToSize(nombreFirma.toUpperCase(), anchoCol - 2);
+      doc.text(nomLineas[0] || '', xInicio + anchoCol / 2, firmaY + 4.0, { align: 'center' });
     }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.1);
+    doc.setFontSize(anchoCol < 50 ? 6.2 : 7.0);
     doc.setTextColor(234, 88, 12);
-    const cargoLineas = doc.splitTextToSize(cargoFirma.toUpperCase(), anchoCol - 2);
-    doc.text(cargoLineas.slice(0, 2), xInicio + anchoCol / 2, firmaY + (nombreFirma ? 8 : 4.5), { align: 'center' });
+    const cargoLineas = doc.splitTextToSize(cargoFirma.toUpperCase(), anchoCol - 1.5);
+    doc.text(cargoLineas.slice(0, 2), xInicio + anchoCol / 2, firmaY + (nombreFirma ? 7.6 : 4.2), { align: 'center' });
   }
 
   if (esVacia) {
-    const gap3 = 7;
-    const anchoCol3 = (anchoUtil - gap3 * 2) / 3;
-    dibujarColumnaFirma(margenX, anchoCol3, '', 'NOMBRE Y FIRMA DEL INTEGRANTE', false);
-    dibujarColumnaFirma(margenX + anchoCol3 + gap3, anchoCol3, '', 'NOMBRE Y FIRMA · COORD. DE RUTA', true);
-    dibujarColumnaFirma(margenX + (anchoCol3 + gap3) * 2, anchoCol3, '', 'NOMBRE Y FIRMA · COORD. DE ZONA', true);
-  } else if (rolNormalizado === 'Coordinador de Zona') {
-    const anchoCol1 = 92;
+    const gap4 = 4;
+    const anchoCol4 = (anchoUtil - gap4 * 3) / 4;
+    dibujarColumnaFirma(margenX, anchoCol4, '', 'FIRMA DEL INTEGRANTE', false);
+    dibujarColumnaFirma(margenX + (anchoCol4 + gap4), anchoCol4, '', 'COORD. DE RUTA', true);
+    dibujarColumnaFirma(margenX + (anchoCol4 + gap4) * 2, anchoCol4, '', 'COORD. DE ZONA', true);
+    dibujarColumnaFirma(margenX + (anchoCol4 + gap4) * 3, anchoCol4, '', 'COORD. REGIONAL', true);
+  } else if (rolNormalizado === 'Coordinador Regional') {
+    const anchoCol1 = 96;
     const xCentrado = margenX + (anchoUtil - anchoCol1) / 2;
-    dibujarColumnaFirma(xCentrado, anchoCol1, nombreCompleto, 'NOMBRE Y FIRMA · COORDINADOR DE ZONA', false);
-  } else if (rolNormalizado === 'Coordinador de Ruta') {
+    dibujarColumnaFirma(xCentrado, anchoCol1, nombreCompleto, 'NOMBRE Y FIRMA · COORDINADOR REGIONAL', false);
+  } else if (rolNormalizado === 'Coordinador de Zona') {
     const gap2 = 14;
     const anchoCol2 = (anchoUtil - gap2) / 2;
-    dibujarColumnaFirma(margenX, anchoCol2, nombreCompleto, 'NOMBRE Y FIRMA · COORDINADOR DE RUTA', false);
+    dibujarColumnaFirma(margenX, anchoCol2, nombreCompleto, 'NOMBRE Y FIRMA · COORDINADOR DE ZONA', false);
     dibujarColumnaFirma(
       margenX + anchoCol2 + gap2,
       anchoCol2,
-      jerarquia.coordZona?.nombre || 'PENDIENTE DE ASIGNAR',
-      jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA',
+      jerarquia.coordRegional?.nombre || 'PENDIENTE DE ASIGNAR',
+      'COORDINADOR REGIONAL',
       true
     );
-  } else {
+  } else if (rolNormalizado === 'Coordinador de Ruta') {
     const gap3 = 7;
     const anchoCol3 = (anchoUtil - gap3 * 2) / 3;
-    dibujarColumnaFirma(margenX, anchoCol3, nombreCompleto, 'NOMBRE Y FIRMA · JEFE DE SECCIÓN', false);
+    dibujarColumnaFirma(margenX, anchoCol3, nombreCompleto, 'FIRMA · COORDINADOR DE RUTA', false);
     dibujarColumnaFirma(
       margenX + anchoCol3 + gap3,
       anchoCol3,
-      jerarquia.coordRuta?.nombre || 'PENDIENTE',
-      jerarquia.coordRuta?.cargo || 'COORDINADOR DE RUTA',
+      jerarquia.coordZona?.nombre || 'PENDIENTE',
+      jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA',
       true
     );
     dibujarColumnaFirma(
       margenX + (anchoCol3 + gap3) * 2,
       anchoCol3,
+      jerarquia.coordRegional?.nombre || 'PENDIENTE',
+      'COORDINADOR REGIONAL',
+      true
+    );
+  } else {
+    // Jefe de Sección: Integrante + Coordinador de Ruta + Coordinador de Zona + Coordinador Regional
+    const gap4 = 4;
+    const anchoCol4 = (anchoUtil - gap4 * 3) / 4;
+    dibujarColumnaFirma(margenX, anchoCol4, nombreCompleto, 'JEFE DE SECCIÓN', false);
+    dibujarColumnaFirma(
+      margenX + (anchoCol4 + gap4),
+      anchoCol4,
+      jerarquia.coordRuta?.nombre || 'PENDIENTE',
+      jerarquia.coordRuta?.cargo || 'COORD. DE RUTA',
+      true
+    );
+    dibujarColumnaFirma(
+      margenX + (anchoCol4 + gap4) * 2,
+      anchoCol4,
       jerarquia.coordZona?.nombre || 'PENDIENTE',
-      jerarquia.coordZona?.cargo || 'COORDINADOR DE ZONA',
+      jerarquia.coordZona?.cargo || 'COORD. DE ZONA',
+      true
+    );
+    dibujarColumnaFirma(
+      margenX + (anchoCol4 + gap4) * 3,
+      anchoCol4,
+      jerarquia.coordRegional?.nombre || 'PENDIENTE',
+      'COORD. REGIONAL',
       true
     );
   }
@@ -3692,28 +3998,54 @@ function editarEstructura(id) {
   if (!e) return;
   snapshotEscaneoEstructura = null;
 
-  // Asignar primero el ID de edición para que su zona, ruta y secciones aparezcan como disponibles
   document.getElementById('est-id').value = e.id;
-  document.getElementById('est-rol').value =
-    e.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : e.rol;
+  const rolNormalizado = e.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : e.rol;
+  document.getElementById('est-rol').value = rolNormalizado;
 
+  const grupoZona = document.getElementById('grupo-est-zona');
+  const inputZona = document.getElementById('est-zona');
   const grupoRuta = document.getElementById('grupo-est-ruta');
   const inputRuta = document.getElementById('est-ruta');
-  if (document.getElementById('est-rol').value === 'Coordinador de Zona') {
-    grupoRuta.classList.add('oculto');
-    inputRuta.required = false;
+  const grupoRegional = document.getElementById('grupo-est-zonas-regional');
+  const grupoSecciones = document.getElementById('grupo-est-secciones');
+
+  if (rolNormalizado === 'Coordinador Regional') {
+    if (grupoZona) grupoZona.classList.add('oculto');
+    if (inputZona) inputZona.required = false;
+    if (grupoRuta) grupoRuta.classList.add('oculto');
+    if (inputRuta) inputRuta.required = false;
+    if (grupoRegional) grupoRegional.classList.remove('oculto');
+    if (grupoSecciones) grupoSecciones.classList.add('oculto');
+
+    zonasRegionalSeleccionadasEst = new Set(parsearZonasRegistro(e));
+    renderizarChipsZonasRegional();
   } else {
-    grupoRuta.classList.remove('oculto');
-    inputRuta.required = true;
+    if (grupoRegional) grupoRegional.classList.add('oculto');
+    if (grupoZona) grupoZona.classList.remove('oculto');
+    if (inputZona) inputZona.required = true;
+    if (grupoSecciones) grupoSecciones.classList.remove('oculto');
+
+    if (rolNormalizado === 'Coordinador de Zona') {
+      if (grupoRuta) grupoRuta.classList.add('oculto');
+      if (inputRuta) inputRuta.required = false;
+    } else {
+      if (grupoRuta) grupoRuta.classList.remove('oculto');
+      if (inputRuta) inputRuta.required = true;
+    }
+
+    poblarZonasDisponiblesEstructura(false);
+    const selZona = document.getElementById('est-zona');
+    if (selZona) selZona.value = String(e.zona);
+
+    poblarRutasDisponiblesEstructura(false);
+    const selRuta = document.getElementById('est-ruta');
+    if (e.ruta && selRuta) selRuta.value = String(e.ruta);
+
+    const secsArr = String(e.seccion || '').split(',').map(s => s.trim()).filter(Boolean);
+    seccionesSeleccionadasEst = new Set(secsArr);
+    actualizarBotonConfigEnEstructura();
+    renderizarChipsSeccionesEstructura();
   }
-
-  poblarZonasDisponiblesEstructura(false);
-  const selZona = document.getElementById('est-zona');
-  if (selZona) selZona.value = String(e.zona);
-
-  poblarRutasDisponiblesEstructura(false);
-  const selRuta = document.getElementById('est-ruta');
-  if (e.ruta && selRuta) selRuta.value = String(e.ruta);
 
   let pat = e.apellido_paterno || '';
   let mat = e.apellido_materno || '';
@@ -3737,12 +4069,9 @@ function editarEstructura(id) {
 
   const secsArr = String(e.seccion || '').split(',').map(s => s.trim()).filter(Boolean);
   document.getElementById('est-seccion-principal').value = e.seccion_ine || secsArr[0] || '';
-  seccionesSeleccionadasEst = new Set(secsArr);
 
-  actualizarBotonConfigEnEstructura();
   actualizarEnlaceSuperiorEstructura();
   actualizarPreviewFolioEstructura();
-  renderizarChipsSeccionesEstructura();
 
   document.getElementById('titulo-form-est').textContent = 'Editar Integrante de Estructura';
   document.getElementById('btn-cancelar-est').classList.remove('oculto');
@@ -3755,6 +4084,7 @@ function resetFormEstructura() {
   document.getElementById('est-id').value = '';
   document.getElementById('est-municipio').value = 'CUNDUACAN';
   seccionesSeleccionadasEst.clear();
+  zonasRegionalSeleccionadasEst.clear();
   alCambiarRolEstructura();
   actualizarPreviewFolioEstructura();
   document.getElementById('titulo-form-est').textContent = 'Registrar Integrante en Estructura Principal';
@@ -3781,6 +4111,7 @@ async function importarExcelEstructura(e) {
 
   const registros = filas.map(f => ({
     zona: f.Zona || f.zona || f.ZONA,
+    zonas: f.Zonas || f.zonas || f.ZONAS || f.Zona || f.zona || '',
     ruta: f.Ruta || f.ruta || f.RUTA || null,
     rol: f.Cargo || f.cargo || f.CARGO || f.Rol || f.rol || 'Jefe de Sección',
     secciones: f.Secciones || f.secciones || f.SECCIONES || f.Seccion || f.seccion || '',
@@ -3815,9 +4146,14 @@ function exportarPDFEstructura() {
   const filas = obtenerEstructuraFiltrada().map(e => {
     const folio = construirFolioEstructura(e.rol, e.id);
     const jerarquia = obtenerCadenaJerarquicaRegistro(e);
+    const zonasReg = parsearZonasRegistro(e);
+    const zonaRutaTxt = e.rol === 'Coordinador Regional'
+      ? zonasReg.map(z => `Z-${z}`).join(', ')
+      : `Zona ${e.zona}${e.ruta ? ' / R-' + e.ruta : ''}`;
+
     return [
       folio,
-      `Zona ${e.zona}${e.ruta ? ' / R-' + e.ruta : ''}`,
+      zonaRutaTxt,
       e.rol,
       e.seccion,
       `${e.nombres} ${e.apellidos}`,
@@ -3829,8 +4165,8 @@ function exportarPDFEstructura() {
   });
   generarPDFTabla({
     titulo: 'Estructura Territorial Principal',
-    subtitulo: '20 Zonas · 37 Rutas · 60 Secciones',
-    columnas: ['Folio', 'Zona / Ruta', 'Cargo', 'Secciones', 'Nombre Completo', 'CURP', 'Clave Elector', 'Teléfono', 'Superiores Jerárquicos'],
+    subtitulo: 'Coordinación Regional · 20 Zonas · 37 Rutas · 60 Secciones',
+    columnas: ['Folio', 'Zona(s) / Ruta', 'Cargo', 'Secciones', 'Nombre Completo', 'CURP', 'Clave Elector', 'Teléfono', 'Superiores Jerárquicos'],
     filas,
     nombreArchivo: 'Estructura_Principal_Cunduacan_2027.pdf'
   });

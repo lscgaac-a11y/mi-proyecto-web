@@ -54,6 +54,22 @@ function normalizarSeccion(sec) {
   return digitos ? digitos.padStart(4, '0') : '';
 }
 
+function normalizarListaZonas(zonasRaw, zonaFallback) {
+  let arr = [];
+  if (Array.isArray(zonasRaw)) {
+    arr = zonasRaw.map(z => Number(z)).filter(z => z >= 1 && z <= 20);
+  } else if (zonasRaw) {
+    arr = String(zonasRaw)
+      .split(',')
+      .map(z => Number(z.replace(/\D/g, '')))
+      .filter(z => z >= 1 && z <= 20);
+  }
+  if (arr.length === 0 && Number(zonaFallback) >= 1 && Number(zonaFallback) <= 20) {
+    arr = [Number(zonaFallback)];
+  }
+  return Array.from(new Set(arr)).sort((a, b) => a - b);
+}
+
 function normalizarCP(cp) {
   const digitos = String(cp || '').replace(/\D/g, '');
   return digitos.length === 5 ? digitos : '';
@@ -75,6 +91,7 @@ function normalizarVigencia(vig) {
 
 function obtenerPrefijoFolioRol(rol) {
   const r = String(rol || '').trim();
+  if (r === 'Coordinador Regional') return 'CRE';
   if (r === 'Coordinador de Zona') return 'CZ';
   if (r === 'Coordinador de Ruta') return 'CR';
   return 'JS';
@@ -185,6 +202,7 @@ async function inicializarBD() {
       folio VARCHAR(40),
       rol VARCHAR(100) NOT NULL,
       zona INTEGER NOT NULL,
+      zonas TEXT,
       ruta INTEGER,
       seccion TEXT NOT NULL,
       seccion_ine VARCHAR(10),
@@ -204,6 +222,7 @@ async function inicializarBD() {
     );
 
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS folio VARCHAR(40);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS zonas TEXT;
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS seccion_ine VARCHAR(10);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS curp VARCHAR(30);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS clave_elector VARCHAR(30);
@@ -829,11 +848,23 @@ app.delete('/api/zonas-config/:zona', async (req, res) => {
 });
 
 // ==========================================
-// ESTRUCTURA PRINCIPAL (20 ZONAS, 37 RUTAS, 60 SECCIONES)
+// ESTRUCTURA PRINCIPAL (REGIONAL, ZONA, RUTA, SECCIÓN)
 // ==========================================
 app.get('/api/estructura', async (_req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM estructura ORDER BY zona ASC, ruta ASC NULLS FIRST, id ASC');
+    const result = await pool.query(`
+      SELECT * FROM estructura
+      ORDER BY
+        CASE rol
+          WHEN 'Coordinador Regional' THEN 1
+          WHEN 'Coordinador de Zona' THEN 2
+          WHEN 'Coordinador de Ruta' THEN 3
+          ELSE 4
+        END ASC,
+        zona ASC,
+        ruta ASC NULLS FIRST,
+        id ASC
+    `);
     res.json(result.rows);
   } catch (err) {
     console.error(err);
@@ -846,6 +877,7 @@ app.post('/api/estructura', async (req, res) => {
     const {
       rol,
       zona,
+      zonas,
       ruta,
       secciones,
       seccion_ine,
@@ -867,6 +899,13 @@ app.post('/api/estructura', async (req, res) => {
     const apellidosComp = `${apPaterno} ${apMaterno}`.trim();
     const nombresNorm = normalizarTexto(nombres);
 
+    const zonasArr = normalizarListaZonas(zonas, zona);
+    const zonaPrincipal = zonasArr[0] || Number(zona) || 1;
+    const zonasTexto = rol === 'Coordinador Regional' ? zonasArr.join(', ') : String(zonaPrincipal);
+    const rutaFinal = (rol === 'Coordinador Regional' || rol === 'Coordinador de Zona' || !ruta)
+      ? null
+      : Number(ruta);
+
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
       : String(secciones || '')
@@ -877,15 +916,16 @@ app.post('/api/estructura', async (req, res) => {
 
     const inserted = await pool.query(
       `INSERT INTO estructura (
-        rol, zona, ruta, seccion, seccion_ine, curp, clave_elector,
+        rol, zona, zonas, ruta, seccion, seccion_ine, curp, clave_elector,
         apellido_paterno, apellido_materno, nombres, apellidos,
         fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         rol,
-        Number(zona),
-        ruta ? Number(ruta) : null,
+        zonaPrincipal,
+        zonasTexto,
+        rutaFinal,
         seccionesTexto,
         normalizarSeccion(seccion_ine),
         normalizarCodigoINE(curp),
@@ -922,6 +962,7 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
     const {
       rol,
       zona,
+      zonas,
       ruta,
       secciones,
       seccion_ine,
@@ -943,6 +984,13 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
     const apellidosComp = `${apPaterno} ${apMaterno}`.trim();
     const nombresNorm = normalizarTexto(nombres);
 
+    const zonasArr = normalizarListaZonas(zonas, zona);
+    const zonaPrincipal = zonasArr[0] || Number(zona) || 1;
+    const zonasTexto = rol === 'Coordinador Regional' ? zonasArr.join(', ') : String(zonaPrincipal);
+    const rutaFinal = (rol === 'Coordinador Regional' || rol === 'Coordinador de Zona' || !ruta)
+      ? null
+      : Number(ruta);
+
     const seccionesTexto = Array.isArray(secciones)
       ? secciones.map(normalizarSeccion).filter(Boolean).join(', ')
       : String(secciones || '')
@@ -958,28 +1006,30 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         folio = $1,
         rol = $2,
         zona = $3,
-        ruta = $4,
-        seccion = $5,
-        seccion_ine = $6,
-        curp = $7,
-        clave_elector = $8,
-        apellido_paterno = $9,
-        apellido_materno = $10,
-        nombres = $11,
-        apellidos = $12,
-        fecha_nacimiento = $13,
-        telefono = $14,
-        correo = $15,
-        localidad = $16,
-        municipio = $17,
-        codigo_postal = $18
-      WHERE id = $19
+        zonas = $4,
+        ruta = $5,
+        seccion = $6,
+        seccion_ine = $7,
+        curp = $8,
+        clave_elector = $9,
+        apellido_paterno = $10,
+        apellido_materno = $11,
+        nombres = $12,
+        apellidos = $13,
+        fecha_nacimiento = $14,
+        telefono = $15,
+        correo = $16,
+        localidad = $17,
+        municipio = $18,
+        codigo_postal = $19
+      WHERE id = $20
       RETURNING *`,
       [
         folioActualizado,
         rol,
-        Number(zona),
-        ruta ? Number(ruta) : null,
+        zonaPrincipal,
+        zonasTexto,
+        rutaFinal,
         seccionesTexto,
         normalizarSeccion(seccion_ine),
         normalizarCodigoINE(curp),
@@ -1010,15 +1060,20 @@ app.post('/api/estructura/importar', async (req, res) => {
     let insertados = 0;
 
     for (const r of registros) {
-      const zonaNum = Number(r.zona);
       const nombresNorm = normalizarTexto(r.nombres);
       const apPaterno = normalizarTexto(r.apellido_paterno);
       const apMaterno = normalizarTexto(r.apellido_materno);
       const apellidosNorm = normalizarTexto(r.apellidos) || `${apPaterno} ${apMaterno}`.trim();
+      const rolFinal = String(r.rol || '').trim() || 'Jefe de Sección';
+      const zonasArr = normalizarListaZonas(r.zonas, r.zona);
+      const zonaNum = zonasArr[0] || 0;
+
       if (!zonaNum || !nombresNorm || !apellidosNorm) continue;
 
-      const rolFinal = String(r.rol || '').trim() || 'Jefe de Sección';
-      const rutaNum = rolFinal === 'Coordinador de Zona' || !r.ruta ? null : Number(r.ruta);
+      const zonasTexto = rolFinal === 'Coordinador Regional' ? zonasArr.join(', ') : String(zonaNum);
+      const rutaNum = (rolFinal === 'Coordinador Regional' || rolFinal === 'Coordinador de Zona' || !r.ruta)
+        ? null
+        : Number(r.ruta);
       const seccionesTexto = String(r.secciones || '')
         .split(',')
         .map(normalizarSeccion)
@@ -1027,14 +1082,15 @@ app.post('/api/estructura/importar', async (req, res) => {
 
       const ins = await pool.query(
         `INSERT INTO estructura (
-          rol, zona, ruta, seccion, seccion_ine, curp, clave_elector,
+          rol, zona, zonas, ruta, seccion, seccion_ine, curp, clave_elector,
           apellido_paterno, apellido_materno, nombres, apellidos,
           fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         RETURNING id`,
         [
           rolFinal,
           zonaNum,
+          zonasTexto,
           rutaNum,
           seccionesTexto,
           normalizarSeccion(r.seccion_ine),
