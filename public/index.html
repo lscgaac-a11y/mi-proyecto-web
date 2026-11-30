@@ -466,21 +466,8 @@
             </div>
           </div>
 
-          <!-- BARRA DE LOGOS PARA ENCABEZADO DE PDF -->
+          <!-- BARRA DE LOGO DEL PARTIDO PARA ENCABEZADO DE PDF -->
           <div class="barra-logos-pdf no-print">
-            <div class="logo-item-box">
-              <img id="preview-logo-movimiento" class="logo-mini-preview oculto" alt="Logo Movimiento" />
-              <div class="logo-item-info">
-                <strong>Logo del Proyecto / Movimiento (Izquierda PDF)</strong>
-                <span id="estado-logo-movimiento">Sin cargar (o usa public/logo-movimiento.png)</span>
-              </div>
-              <label class="btn btn-sm btn-editar" style="cursor:pointer;">
-                🖼️ Subir Logo
-                <input type="file" accept="image/*" class="oculto" onchange="subirLogoPDF(event, 'movimiento')" />
-              </label>
-              <button type="button" id="btn-quitar-logo-movimiento" class="btn btn-sm btn-gris oculto" onclick="quitarLogoPDF('movimiento')">✕</button>
-            </div>
-
             <div class="logo-item-box">
               <img id="preview-logo-partido" class="logo-mini-preview oculto" alt="Logo Partido" />
               <div class="logo-item-info">
@@ -656,12 +643,12 @@
               </select>
             </div>
             <div class="campo">
-              <label for="est-zona">Zona Asignada (1 a 20) *</label>
-              <select id="est-zona" required onchange="alCambiarZonaORutaEstructura()"></select>
+              <label for="est-zona">Zona Armadas Disponibles *</label>
+              <select id="est-zona" required onchange="alCambiarZonaEstructura()"></select>
             </div>
             <div id="grupo-est-ruta" class="campo oculto">
-              <label for="est-ruta">Ruta Asignada (1 a 37) *</label>
-              <select id="est-ruta" onchange="alCambiarZonaORutaEstructura()"></select>
+              <label for="est-ruta">Rutas Disponibles en Zona *</label>
+              <select id="est-ruta" onchange="alCambiarRutaEstructura()"></select>
             </div>
             <div class="campo campo-completo">
               <div style="background:var(--morado-suave); border-left:4px solid var(--morado-principal); padding:10px 12px; border-radius:8px; font-size:0.88rem; color:var(--morado-oscuro);">
@@ -672,8 +659,8 @@
 
             <div class="campo campo-completo">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                <label>Secciones Asignadas al Cargo: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
-                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Cargar secciones de zona/ruta armada</button>
+                <label>Secciones Disponibles en Zona/Ruta: <strong id="texto-secciones-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
+                <button type="button" id="btn-aplicar-config-zona" class="btn btn-sm btn-editar oculto" onclick="aplicarConfigZonaAFormulario()">⚡ Seleccionar todas las secciones disponibles</button>
               </div>
               <div id="grid-secciones-estructura" class="grid-chips-secciones"></div>
             </div>
