@@ -38,6 +38,8 @@ let rutaActivaConfig = null;
 
 let promotoresExpandidos = new Set();
 let destinoINEActual = null;
+let guardandoEstructura = false;
+let snapshotEscaneoEstructura = null;
 
 const estadoPaginacion = {
   avances: { pagina: 1, filtroHash: '' },
@@ -501,6 +503,7 @@ document.addEventListener('DOMContentLoaded', () => {
   inicializarTextosCedulaPDF();
   configurarEventosFormularios();
   configurarListenerCamaraINE();
+  configurarProteccionAutofillEstructura();
   actualizarVistaPreviaLogos();
 
   const guardado = localStorage.getItem('usuario_territorial');
@@ -603,10 +606,42 @@ function navegarA(idSeccion, titulo) {
 // ==========================================
 function iniciarEscaneoINE(destino) {
   destinoINEActual = destino;
+  if (destino === 'estructura') {
+    // Asegurar que un nuevo escaneo nunca quede amarrado al ID de una edición previa
+    const idEl = document.getElementById('est-id');
+    if (idEl && idEl.value) {
+      resetFormEstructura();
+    }
+    snapshotEscaneoEstructura = null;
+  }
   const input = document.getElementById('input-foto-ine');
   if (!input) return;
   input.value = '';
   input.click();
+}
+
+function configurarProteccionAutofillEstructura() {
+  const camposProtegidos = [
+    { id: 'est-apellido-paterno', clave: 'apellido_paterno' },
+    { id: 'est-apellido-materno', clave: 'apellido_materno' },
+    { id: 'est-nombres', clave: 'nombres' }
+  ];
+
+  camposProtegidos.forEach(({ id, clave }) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    el.addEventListener('input', (e) => {
+      if (!snapshotEscaneoEstructura) return;
+      // Si el usuario teclea manualmente (inputType definido), actualizar snapshot
+      if (e.inputType) {
+        snapshotEscaneoEstructura[clave] = el.value;
+      } else if (snapshotEscaneoEstructura[clave]) {
+        // Si el navegador intentó sobreescribir con autofill al tocar teléfono/correo, restaurar el dato de la INE
+        el.value = snapshotEscaneoEstructura[clave];
+      }
+    });
+  });
 }
 
 function optimizarImagenINE(archivo, maxAncho = 800, calidad = 0.72) {
@@ -661,9 +696,9 @@ function mostrarEstadoINE(destino, mensaje, tipo = 'info') {
 
 function asignarValor(id, valor, bloquearEnCapturista = false) {
   const el = document.getElementById(id);
-  if (!el || !valor) return;
-  el.value = valor;
-  if (bloquearEnCapturista && esCapturista()) {
+  if (!el) return;
+  el.value = valor || '';
+  if (bloquearEnCapturista && esCapturista() && valor) {
     el.readOnly = true;
     el.classList.add('campo-bloqueado-ine');
     el.title = 'Dato extraído de la INE (bloqueado)';
@@ -696,7 +731,8 @@ function limpiarCamposINEPorDestino(destino) {
       if (el) el.value = '';
     });
   } else if (destino === 'estructura') {
-    ['est-apellido-paterno', 'est-apellido-materno', 'est-nombres', 'est-fecha-nacimiento', 'est-localidad', 'est-cp', 'est-seccion-principal'].forEach(id => {
+    snapshotEscaneoEstructura = null;
+    ['est-apellido-paterno', 'est-apellido-materno', 'est-nombres', 'est-fecha-nacimiento', 'est-telefono', 'est-correo', 'est-localidad', 'est-cp', 'est-seccion-principal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
@@ -771,6 +807,15 @@ function configurarListenerCamaraINE() {
           pat = partes[0] || '';
           mat = partes.slice(1).join(' ');
         }
+
+        // Limpiar cualquier dato residual de captura o edición anterior
+        document.getElementById('est-id').value = '';
+        document.getElementById('titulo-form-est').textContent = 'Registrar Integrante en Estructura Principal';
+        document.getElementById('btn-cancelar-est').classList.add('oculto');
+        document.getElementById('est-telefono').value = '';
+        document.getElementById('est-correo').value = '';
+        actualizarPreviewFolioEstructura();
+
         asignarValor('est-apellido-paterno', pat);
         asignarValor('est-apellido-materno', mat);
         asignarValor('est-nombres', nombres);
@@ -779,6 +824,12 @@ function configurarListenerCamaraINE() {
         asignarValor('est-municipio', municipio || 'CUNDUACAN');
         asignarValor('est-cp', codigo_postal);
         asignarValor('est-seccion-principal', seccion);
+
+        snapshotEscaneoEstructura = {
+          apellido_paterno: pat,
+          apellido_materno: mat,
+          nombres: nombres || ''
+        };
 
         if (seccion && SECCIONES_CUNDUACAN.includes(seccion)) {
           autocompletarZonaYRutaDesdeSeccion(seccion);
@@ -2912,8 +2963,17 @@ function renderizarEstructura() {
   renderizarPaginacion('estructura', tbody, meta);
 }
 
+function alternarBotonesGuardadoEstructura(deshabilitado) {
+  const btn1 = document.getElementById('btn-guardar-est');
+  const btn2 = document.getElementById('btn-guardar-cedula-est');
+  if (btn1) btn1.disabled = deshabilitado;
+  if (btn2) btn2.disabled = deshabilitado;
+}
+
 async function enviarRegistroEstructura() {
-  const id = document.getElementById('est-id').value;
+  if (guardandoEstructura) return null;
+
+  const id = String(document.getElementById('est-id').value || '').trim();
   const rol = document.getElementById('est-rol').value;
   const secIne = String(document.getElementById('est-seccion-principal').value || '').trim().padStart(4, '0');
 
@@ -2927,15 +2987,19 @@ async function enviarRegistroEstructura() {
     return null;
   }
 
+  const apPaterno = snapshotEscaneoEstructura?.apellido_paterno || document.getElementById('est-apellido-paterno').value;
+  const apMaterno = snapshotEscaneoEstructura?.apellido_materno || document.getElementById('est-apellido-materno').value;
+  const nombres = snapshotEscaneoEstructura?.nombres || document.getElementById('est-nombres').value;
+
   const payload = {
     rol,
     zona: document.getElementById('est-zona').value,
     ruta: document.getElementById('est-ruta').value || null,
     secciones,
     seccion_ine: secIne,
-    apellido_paterno: document.getElementById('est-apellido-paterno').value,
-    apellido_materno: document.getElementById('est-apellido-materno').value,
-    nombres: document.getElementById('est-nombres').value,
+    apellido_paterno: apPaterno,
+    apellido_materno: apMaterno,
+    nombres,
     fecha_nacimiento: document.getElementById('est-fecha-nacimiento').value,
     telefono: document.getElementById('est-telefono').value,
     correo: document.getElementById('est-correo').value,
@@ -2947,22 +3011,30 @@ async function enviarRegistroEstructura() {
   const url = id ? `/api/estructura/${id}/editar` : '/api/estructura';
   const method = id ? 'PATCH' : 'POST';
 
-  const res = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
+  guardandoEstructura = true;
+  alternarBotonesGuardadoEstructura(true);
 
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.error || 'No se pudo guardar el registro.');
-    return null;
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'No se pudo guardar el registro.');
+      return null;
+    }
+
+    resetFormEstructura();
+    await cargarEstructura();
+    renderizarAvances();
+    return data.registro;
+  } finally {
+    guardandoEstructura = false;
+    alternarBotonesGuardadoEstructura(false);
   }
-
-  resetFormEstructura();
-  await cargarEstructura();
-  renderizarAvances();
-  return data.registro;
 }
 
 async function guardarEstructura(e) {
@@ -3410,6 +3482,7 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
 function editarEstructura(id) {
   const e = cacheEstructura.find(item => item.id === id);
   if (!e) return;
+  snapshotEscaneoEstructura = null;
   document.getElementById('est-id').value = e.id;
   document.getElementById('est-rol').value =
     e.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : e.rol;
@@ -3449,6 +3522,7 @@ function editarEstructura(id) {
 }
 
 function resetFormEstructura() {
+  snapshotEscaneoEstructura = null;
   document.getElementById('form-estructura').reset();
   document.getElementById('est-id').value = '';
   document.getElementById('est-municipio').value = 'CUNDUACAN';

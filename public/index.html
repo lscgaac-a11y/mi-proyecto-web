@@ -249,35 +249,35 @@
           </div>
           <div id="estado-ine-simpatizante" class="alerta-ine oculto"></div>
 
-          <form id="form-simpatizante" class="form-grid">
+          <form id="form-simpatizante" class="form-grid" autocomplete="off">
             <input type="hidden" id="simp-id" />
             <div class="campo">
               <label for="simp-nombre">Nombre Completo (Apellidos y Nombres) *</label>
-              <input type="text" id="simp-nombre" required placeholder="EJ. PEREZ LOPEZ JUAN" />
+              <input type="text" id="simp-nombre" required autocomplete="off" placeholder="EJ. PEREZ LOPEZ JUAN" />
             </div>
             <div class="campo">
               <label for="simp-curp">CURP</label>
-              <input type="text" id="simp-curp" maxlength="18" placeholder="18 caracteres" />
+              <input type="text" id="simp-curp" maxlength="18" autocomplete="off" placeholder="18 caracteres" />
             </div>
             <div class="campo">
               <label for="simp-clave-elector">Clave de Elector</label>
-              <input type="text" id="simp-clave-elector" maxlength="18" placeholder="18 caracteres" />
+              <input type="text" id="simp-clave-elector" maxlength="18" autocomplete="off" placeholder="18 caracteres" />
             </div>
             <div class="campo">
               <label for="simp-telefono">Teléfono</label>
-              <input type="tel" id="simp-telefono" placeholder="10 dígitos" />
+              <input type="tel" id="simp-telefono" autocomplete="off" placeholder="10 dígitos" />
             </div>
             <div class="campo">
               <label for="simp-seccion">Sección Electoral *</label>
-              <input type="text" id="simp-seccion" list="lista-secciones-cunduacan" required maxlength="4" placeholder="Ej. 0615" />
+              <input type="text" id="simp-seccion" list="lista-secciones-cunduacan" required maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
             </div>
             <div class="campo">
               <label for="simp-localidad">Localidad / Dirección</label>
-              <input type="text" id="simp-localidad" placeholder="Colonia, ranchería o poblado" />
+              <input type="text" id="simp-localidad" autocomplete="off" placeholder="Colonia, ranchería o poblado" />
             </div>
             <div class="campo">
               <label for="simp-referencia">Promotor / Referencia</label>
-              <input type="text" id="simp-referencia" list="lista-promotores-registrados" placeholder="Nombre del promotor" />
+              <input type="text" id="simp-referencia" list="lista-promotores-registrados" autocomplete="off" placeholder="Nombre del promotor" />
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar Simpatizante</button>
@@ -389,23 +389,23 @@
           </div>
           <div id="estado-ine-promotor" class="alerta-ine oculto"></div>
 
-          <form id="form-promotor" class="form-grid">
+          <form id="form-promotor" class="form-grid" autocomplete="off">
             <input type="hidden" id="prom-id" />
             <div class="campo">
               <label for="prom-nombre">Nombre Completo (Apellidos y Nombres) *</label>
-              <input type="text" id="prom-nombre" required placeholder="EJ. GOMEZ RUIZ MARIA" />
+              <input type="text" id="prom-nombre" required autocomplete="off" placeholder="EJ. GOMEZ RUIZ MARIA" />
             </div>
             <div class="campo">
               <label for="prom-telefono">Teléfono</label>
-              <input type="tel" id="prom-telefono" placeholder="10 dígitos" />
+              <input type="tel" id="prom-telefono" autocomplete="off" placeholder="10 dígitos" />
             </div>
             <div class="campo">
               <label for="prom-seccion">Sección Electoral *</label>
-              <input type="text" id="prom-seccion" list="lista-secciones-cunduacan" required maxlength="4" placeholder="Ej. 0615" />
+              <input type="text" id="prom-seccion" list="lista-secciones-cunduacan" required maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
             </div>
             <div class="campo">
               <label for="prom-localidad">Localidad / Dirección</label>
-              <input type="text" id="prom-localidad" placeholder="Colonia, ranchería o poblado" />
+              <input type="text" id="prom-localidad" autocomplete="off" placeholder="Colonia, ranchería o poblado" />
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar Promotor</button>
@@ -511,7 +511,7 @@
             </div>
           </div>
 
-          <form id="form-config-zona" class="form-grid">
+          <form id="form-config-zona" class="form-grid" autocomplete="off">
             <div class="campo">
               <label for="cfg-zona">1. Seleccionar Zona (1 a 20) *</label>
               <select id="cfg-zona" required onchange="alCambiarZonaConfig()"></select>
@@ -575,7 +575,7 @@
           </div>
           <div id="estado-ine-estructura" class="alerta-ine oculto"></div>
 
-          <form id="form-estructura" class="form-grid">
+          <form id="form-estructura" class="form-grid" autocomplete="off">
             <input type="hidden" id="est-id" />
 
             <!-- 1. DATOS PERSONALES -->
@@ -584,27 +584,27 @@
             </div>
             <div class="campo">
               <label for="est-apellido-paterno">Apellido Paterno *</label>
-              <input type="text" id="est-apellido-paterno" required placeholder="EJ. MENDEZ" />
+              <input type="text" id="est-apellido-paterno" name="est_paterno_noautofill" required autocomplete="new-password" data-lpignore="true" placeholder="EJ. MENDEZ" />
             </div>
             <div class="campo">
               <label for="est-apellido-materno">Apellido Materno *</label>
-              <input type="text" id="est-apellido-materno" required placeholder="EJ. LOPEZ" />
+              <input type="text" id="est-apellido-materno" name="est_materno_noautofill" required autocomplete="new-password" data-lpignore="true" placeholder="EJ. LOPEZ" />
             </div>
             <div class="campo">
               <label for="est-nombres">Nombre(s) *</label>
-              <input type="text" id="est-nombres" required placeholder="EJ. CARLOS ALBERTO" />
+              <input type="text" id="est-nombres" name="est_nombres_noautofill" required autocomplete="new-password" data-lpignore="true" placeholder="EJ. CARLOS ALBERTO" />
             </div>
             <div class="campo">
               <label for="est-fecha-nacimiento">Fecha de Nacimiento *</label>
-              <input type="date" id="est-fecha-nacimiento" required />
+              <input type="date" id="est-fecha-nacimiento" name="est_nacimiento_noautofill" required autocomplete="off" />
             </div>
             <div class="campo">
               <label for="est-telefono">Teléfono *</label>
-              <input type="tel" id="est-telefono" maxlength="10" required placeholder="10 dígitos" />
+              <input type="tel" id="est-telefono" name="est_telefono_noautofill" maxlength="10" required autocomplete="new-password" data-lpignore="true" placeholder="10 dígitos" />
             </div>
             <div class="campo">
               <label for="est-correo">Correo Electrónico (Opcional)</label>
-              <input type="email" id="est-correo" placeholder="ejemplo@correo.com" />
+              <input type="email" id="est-correo" name="est_correo_noautofill" autocomplete="new-password" data-lpignore="true" placeholder="ejemplo@correo.com" />
             </div>
 
             <!-- 2. DATOS DE UBICACIÓN Y ELECTORALES -->
@@ -613,19 +613,19 @@
             </div>
             <div class="campo campo-completo">
               <label for="est-localidad">Domicilio INE *</label>
-              <input type="text" id="est-localidad" required placeholder="Calle, número, colonia, ranchería o poblado" />
+              <input type="text" id="est-localidad" name="est_domicilio_noautofill" required autocomplete="new-password" data-lpignore="true" placeholder="Calle, número, colonia, ranchería o poblado" />
             </div>
             <div class="campo">
               <label for="est-municipio">Municipio *</label>
-              <input type="text" id="est-municipio" value="CUNDUACAN" required />
+              <input type="text" id="est-municipio" name="est_municipio_noautofill" value="CUNDUACAN" required autocomplete="off" />
             </div>
             <div class="campo">
               <label for="est-cp">Código Postal *</label>
-              <input type="text" id="est-cp" maxlength="5" pattern="[0-9]{5}" required placeholder="86690" />
+              <input type="text" id="est-cp" name="est_cp_noautofill" maxlength="5" pattern="[0-9]{5}" required autocomplete="new-password" data-lpignore="true" placeholder="86690" />
             </div>
             <div class="campo">
               <label for="est-seccion-principal">Sección Electoral (INE) *</label>
-              <input type="text" id="est-seccion-principal" list="lista-secciones-cunduacan" maxlength="4" required placeholder="Ej. 0615" oninput="alCambiarSeccionPrincipalEst()" />
+              <input type="text" id="est-seccion-principal" name="est_seccion_noautofill" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" oninput="alCambiarSeccionPrincipalEst()" />
             </div>
 
             <!-- 3. ROL Y VINCULACIÓN A ZONAS YA ARMADAS -->
@@ -682,8 +682,8 @@
             </div>
 
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">💾 Guardar en Estructura</button>
-              <button type="button" class="btn btn-verde" onclick="guardarYDescargarCedulaPDF()">📄 Guardar y Descargar Cédula PDF</button>
+              <button type="submit" id="btn-guardar-est" class="btn btn-morado">💾 Guardar en Estructura</button>
+              <button type="button" id="btn-guardar-cedula-est" class="btn btn-verde" onclick="guardarYDescargarCedulaPDF()">📄 Guardar y Descargar Cédula PDF</button>
               <button type="button" class="btn btn-editar" onclick="descargarCedulaVaciaPDF()">📝 Descargar Cédula Vacía (A Mano)</button>
               <button type="button" id="btn-cancelar-est" class="btn btn-gris oculto" onclick="resetFormEstructura()">Cancelar Edición</button>
             </div>
@@ -743,14 +743,14 @@
           <div class="card-header-flex">
             <h3>Crear Nuevo Usuario</h3>
           </div>
-          <form id="form-usuario" class="form-grid">
+          <form id="form-usuario" class="form-grid" autocomplete="off">
             <div class="campo">
               <label for="usu-nombre">Nombre de Usuario *</label>
-              <input type="text" id="usu-nombre" required placeholder="Ej. capturista1" />
+              <input type="text" id="usu-nombre" required autocomplete="off" placeholder="Ej. capturista1" />
             </div>
             <div class="campo">
               <label for="usu-password">Contraseña Inicial *</label>
-              <input type="text" id="usu-password" required placeholder="Contraseña temporal" />
+              <input type="text" id="usu-password" required autocomplete="off" placeholder="Contraseña temporal" />
             </div>
             <div class="campo">
               <label for="usu-rol">Rol del Usuario *</label>
@@ -762,7 +762,7 @@
             </div>
             <div id="grupo-usu-seccion" class="campo oculto">
               <label for="usu-seccion">Sección Asignada *</label>
-              <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" maxlength="4" placeholder="Ej. 0615" />
+              <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">➕ Crear Usuario</button>
