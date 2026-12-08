@@ -113,20 +113,27 @@
       </header>
 
       <!-- ==========================================
-           1. AVANCES Y RESUMEN GENERAL
+           1. AVANCES Y RESUMEN GENERAL (GLOBAL + NUESTROS VS EXTERNOS)
            ========================================== -->
       <section id="sec-avances" class="vista-seccion">
         <div class="grid-kpi">
           <div class="kpi-card">
-            <span class="kpi-label">Total Simpatizantes</span>
-            <span id="kpi-registrados" class="kpi-valor">0</span>
+            <span class="kpi-label">Total Votantes (Global)</span>
+            <span id="kpi-votantes-global" class="kpi-valor verde">0</span>
+            <small style="color:#6b7280; font-size:0.78rem;">Nuestros + Externos</small>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Asistieron</span>
-            <span id="kpi-asistieron" class="kpi-valor verde">0</span>
+            <span class="kpi-label">Votos Nuestros (Lista)</span>
+            <span id="kpi-asistieron" class="kpi-valor">0</span>
+            <small style="color:#6b7280; font-size:0.78rem;">De <strong id="kpi-registrados">0</strong> en padrón</small>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">% Asistencia Global</span>
+            <span class="kpi-label">Votos Externos</span>
+            <span id="kpi-externos" class="kpi-valor" style="color:#ea580c;">0</span>
+            <small style="color:#6b7280; font-size:0.78rem;">No estaban en lista</small>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">% Efectividad Propia</span>
             <span id="kpi-porcentaje" class="kpi-valor">0.0%</span>
             <div class="progreso-wrap"><div id="barra-asistencia-global" class="progreso-barra verde" style="width:0%;"></div></div>
           </div>
@@ -143,7 +150,7 @@
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Desglose por Sección (60 Secciones)</h3>
+            <h3>Desglose por Sección (60 Secciones · Propios vs. Externos)</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelAvances()">📥 Exportar Excel</button>
               <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFAvances()">📄 Exportar PDF</button>
@@ -154,7 +161,7 @@
             <input type="text" id="filtro-avances-seccion" placeholder="Filtrar por sección (ej. 0615)..." oninput="renderizarAvances()" />
             <select id="filtro-avances-estado" onchange="renderizarAvances()">
               <option value="todas">Todas las secciones (60)</option>
-              <option value="con">Con registros</option>
+              <option value="con">Con registros o votos</option>
               <option value="sin">Sin registros</option>
             </select>
           </div>
@@ -166,10 +173,12 @@
                   <th>Sección</th>
                   <th>Jefe / Coord. de Sección</th>
                   <th>Promotores</th>
-                  <th>Registrados</th>
-                  <th>Asistieron</th>
-                  <th>Pendientes</th>
-                  <th>% Avance</th>
+                  <th>Padrón Nuestro</th>
+                  <th>Votos Nuestros</th>
+                  <th>Votos Externos</th>
+                  <th>Total Votantes</th>
+                  <th>Pend. Nuestros</th>
+                  <th>% Propio</th>
                 </tr>
               </thead>
               <tbody id="tabla-avances-body"></tbody>
@@ -306,6 +315,11 @@
           <div class="filtros-bar no-print">
             <input type="text" id="filtro-simp-seccion" placeholder="Filtrar por sección..." oninput="renderizarSimpatizantes()" />
             <input type="text" id="filtro-simp-busqueda" placeholder="Buscar nombre, CURP, clave, promotor..." oninput="renderizarSimpatizantes()" />
+            <select id="filtro-simp-origen" onchange="renderizarSimpatizantes()">
+              <option value="todos">Todos (Nuestros y Externos)</option>
+              <option value="propios">Nuestros (Estructura / Promotores)</option>
+              <option value="externos">Votos Externos</option>
+            </select>
             <select id="filtro-simp-asistencia" onchange="renderizarSimpatizantes()">
               <option value="todos">Todos los estados</option>
               <option value="si">Asistieron</option>
@@ -319,6 +333,7 @@
                 <tr>
                   <th>Asistió</th>
                   <th>Sección</th>
+                  <th>Origen</th>
                   <th>Nombre Completo</th>
                   <th>CURP</th>
                   <th>Clave Elector</th>
@@ -335,22 +350,50 @@
       </section>
 
       <!-- ==========================================
-           3. PASE DE LISTA
+           3. PASE DE LISTA Y REGISTRO RÁPIDO DE VOTO EXTERNO
            ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
         <div class="grid-kpi">
           <div class="kpi-card">
-            <span class="kpi-label">En Lista</span>
-            <span id="pl-total" class="kpi-valor">0</span>
+            <span class="kpi-label">Total Votantes (Global)</span>
+            <span id="pl-global" class="kpi-valor verde">0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Confirmados</span>
-            <span id="pl-asistieron" class="kpi-valor verde">0</span>
+            <span class="kpi-label">Votos Nuestros</span>
+            <span id="pl-asistieron" class="kpi-valor">0</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Pendientes</span>
+            <span class="kpi-label">Votos Externos</span>
+            <span id="pl-externos" class="kpi-valor" style="color:#ea580c;">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Pendientes en Lista</span>
             <span id="pl-pendientes" class="kpi-valor">0</span>
           </div>
+        </div>
+
+        <!-- CAPTURA RÁPIDA DE VOTO EXTERNO (SOLO NOMBRE) -->
+        <div class="card no-print" style="border-left: 4px solid #ea580c;">
+          <div class="card-header-flex" style="margin-bottom:8px;">
+            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo (Persona no incluida en lista)</h3>
+          </div>
+          <p style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
+            Si el votante no aparece en el listado de abajo, escribe su nombre completo para contabilizarlo como <strong>voto externo</strong>.
+          </p>
+          <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
+            <div class="campo" style="grid-column: span 2;">
+              <label for="pl-ext-nombre">Nombre Completo del Votante Externo *</label>
+              <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
+            </div>
+            <div id="grupo-pl-ext-seccion" class="campo">
+              <label for="pl-ext-seccion">Sección Electoral *</label>
+              <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+            </div>
+            <div class="campo-acciones">
+              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Voto Externo</button>
+            </div>
+          </form>
+          <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
         <div class="card">
@@ -365,8 +408,13 @@
           <div class="filtros-bar no-print">
             <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
             <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre..." oninput="renderizarPaseLista()" />
+            <select id="pl-filtro-origen" onchange="renderizarPaseLista()">
+              <option value="todos">Todos (Nuestros y Externos)</option>
+              <option value="propios">Solo Nuestros (En Lista)</option>
+              <option value="externos">Solo Votos Externos</option>
+            </select>
             <select id="pl-filtro-estado" onchange="renderizarPaseLista()">
-              <option value="todos">Todos</option>
+              <option value="todos">Todos los estados</option>
               <option value="no">Pendientes por confirmar</option>
               <option value="si">Asistencia confirmada</option>
             </select>

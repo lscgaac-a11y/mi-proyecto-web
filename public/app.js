@@ -40,6 +40,7 @@ let rutaActivaConfig = null;
 let promotoresExpandidos = new Set();
 let destinoINEActual = null;
 let guardandoEstructura = false;
+let guardandoVotoExterno = false;
 let snapshotEscaneoEstructura = null;
 
 const estadoPaginacion = {
@@ -698,7 +699,8 @@ function mostrarEstadoINE(destino, mensaje, tipo = 'info') {
   const mapaCajas = {
     simpatizante: 'estado-ine-simpatizante',
     promotor: 'estado-ine-promotor',
-    estructura: 'estado-ine-estructura'
+    estructura: 'estado-ine-estructura',
+    votoExterno: 'pl-ext-estado'
   };
   const caja = document.getElementById(mapaCajas[destino]);
   if (!caja) return;
@@ -981,21 +983,19 @@ function iniciarSesionUI() {
   const btnImprimir = document.getElementById('btn-topbar-imprimir');
   const plFiltroSeccion = document.getElementById('pl-filtro-seccion');
   const secPaseLista = document.getElementById('sec-pase-lista');
-  const kpiPaseLista = document.getElementById('pl-total')?.closest('.grid-kpi');
+  const grupoExtSec = document.getElementById('grupo-pl-ext-seccion');
+  const inputExtSec = document.getElementById('pl-ext-seccion');
 
   document.body.classList.remove('rol-pase-lista');
   if (cardTablaSimp) cardTablaSimp.classList.remove('oculto');
   if (cardTablaProm) cardTablaProm.classList.remove('oculto');
   if (btnImprimir) btnImprimir.classList.remove('oculto');
-  if (kpiPaseLista) kpiPaseLista.classList.remove('oculto');
+  if (grupoExtSec) grupoExtSec.classList.remove('oculto');
+  if (inputExtSec) inputExtSec.required = true;
+
   if (secPaseLista) {
-    secPaseLista.querySelectorAll('.acciones-excel, button').forEach(el => {
-      if (
-        el.classList.contains('acciones-excel') ||
-        /exportar|print|imprimir/i.test(el.getAttribute('onclick') || '')
-      ) {
-        el.classList.remove('oculto');
-      }
+    secPaseLista.querySelectorAll('.acciones-excel').forEach(el => {
+      el.classList.remove('oculto');
     });
   }
   if (plFiltroSeccion) {
@@ -1015,15 +1015,12 @@ function iniciarSesionUI() {
     });
     if (plFiltroSeccion) plFiltroSeccion.classList.add('oculto');
     if (btnImprimir) btnImprimir.classList.add('oculto');
-    if (kpiPaseLista) kpiPaseLista.classList.add('oculto');
+    if (grupoExtSec) grupoExtSec.classList.add('oculto');
+    if (inputExtSec) inputExtSec.required = false;
+
     if (secPaseLista) {
-      secPaseLista.querySelectorAll('.acciones-excel, button').forEach(el => {
-        if (
-          el.classList.contains('acciones-excel') ||
-          /exportar|print|imprimir/i.test(el.getAttribute('onclick') || '')
-        ) {
-          el.classList.add('oculto');
-        }
+      secPaseLista.querySelectorAll('.acciones-excel').forEach(el => {
+        el.classList.add('oculto');
       });
     }
     cargarSimpatizantes();
@@ -1067,7 +1064,7 @@ async function cargarTodo() {
 }
 
 // ==========================================
-// 1. AVANCES Y RESUMEN GENERAL
+// 1. AVANCES Y RESUMEN GENERAL (GLOBAL + NUESTROS VS EXTERNOS)
 // ==========================================
 async function cargarAvances() {
   const res = await fetch('/api/avances');
@@ -1084,18 +1081,34 @@ function obtenerFilasAvances() {
 
   return SECCIONES_CUNDUACAN
     .filter(sec => {
-      const dato = mapaAvances.get(sec) || { total_registrados: 0, total_asistieron: 0 };
+      const dato = mapaAvances.get(sec) || {
+        propios_registrados: 0,
+        propios_asistieron: 0,
+        externos_asistieron: 0,
+        total_votantes_global: 0
+      };
+      const tieneActividad = (dato.propios_registrados || 0) > 0 || (dato.externos_asistieron || 0) > 0;
       if (fSec && !sec.includes(fSec)) return false;
-      if (fEst === 'con' && dato.total_registrados === 0) return false;
-      if (fEst === 'sin' && dato.total_registrados > 0) return false;
+      if (fEst === 'con' && !tieneActividad) return false;
+      if (fEst === 'sin' && tieneActividad) return false;
       return true;
     })
     .map(sec => {
-      const dato = mapaAvances.get(sec) || { total_registrados: 0, total_asistieron: 0 };
-      const pendientes = Math.max(0, dato.total_registrados - dato.total_asistieron);
-      const pct = dato.total_registrados > 0
-        ? ((dato.total_asistieron / dato.total_registrados) * 100).toFixed(1)
+      const dato = mapaAvances.get(sec) || {
+        propios_registrados: 0,
+        propios_asistieron: 0,
+        externos_asistieron: 0,
+        total_votantes_global: 0
+      };
+      const propiosReg = Number(dato.propios_registrados ?? dato.total_registrados ?? 0);
+      const propiosAsis = Number(dato.propios_asistieron ?? 0);
+      const externosAsis = Number(dato.externos_asistieron ?? 0);
+      const totalGlobal = propiosAsis + externosAsis;
+      const pendientes = Math.max(0, propiosReg - propiosAsis);
+      const pct = propiosReg > 0
+        ? ((propiosAsis / propiosReg) * 100).toFixed(1)
         : '0.0';
+
       const promsSec = cachePromotores.filter(p => p.seccion === sec).length;
       const coordSec = cacheEstructura.find(
         e => (e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') &&
@@ -1106,8 +1119,10 @@ function obtenerFilasAvances() {
         seccion: sec,
         coordinador: coordSec ? `${coordSec.nombres} ${coordSec.apellidos}` : 'Sin asignar',
         promotores: promsSec,
-        registrados: dato.total_registrados,
-        asistieron: dato.total_asistieron,
+        propiosReg,
+        propiosAsis,
+        externosAsis,
+        totalGlobal,
         pendientes,
         pct
       };
@@ -1118,21 +1133,34 @@ function renderizarAvances() {
   const tbody = document.getElementById('tabla-avances-body');
   if (!tbody) return;
 
-  let totalReg = 0;
-  let totalAsis = 0;
+  let totalPropiosReg = 0;
+  let totalPropiosAsis = 0;
+  let totalExternosAsis = 0;
   let seccionesActivas = 0;
 
   cacheAvances.forEach(a => {
-    totalReg += a.total_registrados;
-    totalAsis += a.total_asistieron;
-    if (a.total_registrados > 0) seccionesActivas++;
+    const pReg = Number(a.propios_registrados ?? a.total_registrados ?? 0);
+    const pAsis = Number(a.propios_asistieron ?? 0);
+    const eAsis = Number(a.externos_asistieron ?? 0);
+    totalPropiosReg += pReg;
+    totalPropiosAsis += pAsis;
+    totalExternosAsis += eAsis;
+    if (pReg > 0 || eAsis > 0) seccionesActivas++;
   });
 
-  const pctGlobal = totalReg > 0 ? ((totalAsis / totalReg) * 100).toFixed(1) : '0.0';
+  const totalVotantesGlobal = totalPropiosAsis + totalExternosAsis;
+  const pctGlobal = totalPropiosReg > 0 ? ((totalPropiosAsis / totalPropiosReg) * 100).toFixed(1) : '0.0';
   const pctSecciones = ((seccionesActivas / 60) * 100).toFixed(1);
 
-  document.getElementById('kpi-registrados').textContent = totalReg;
-  document.getElementById('kpi-asistieron').textContent = totalAsis;
+  const elGlobal = document.getElementById('kpi-votantes-global');
+  if (elGlobal) elGlobal.textContent = totalVotantesGlobal;
+
+  document.getElementById('kpi-registrados').textContent = totalPropiosReg;
+  document.getElementById('kpi-asistieron').textContent = totalPropiosAsis;
+
+  const elExt = document.getElementById('kpi-externos');
+  if (elExt) elExt.textContent = totalExternosAsis;
+
   document.getElementById('kpi-porcentaje').textContent = `${pctGlobal}%`;
   document.getElementById('barra-asistencia-global').style.width = `${pctGlobal}%`;
   document.getElementById('kpi-promotores').textContent = cachePromotores.length;
@@ -1149,8 +1177,10 @@ function renderizarAvances() {
       <td><span class="badge badge-morado">${r.seccion}</span></td>
       <td>${r.coordinador === 'Sin asignar' ? '<span style="color:#9ca3af;">Sin asignar</span>' : r.coordinador}</td>
       <td>${r.promotores}</td>
-      <td><strong>${r.registrados}</strong></td>
-      <td style="color:var(--verde); font-weight:700;">${r.asistieron}</td>
+      <td><strong>${r.propiosReg}</strong></td>
+      <td style="color:var(--morado-oscuro); font-weight:700;">${r.propiosAsis}</td>
+      <td style="color:#ea580c; font-weight:700;">${r.externosAsis}</td>
+      <td style="color:var(--verde); font-weight:800;">${r.totalGlobal}</td>
       <td>${r.pendientes}</td>
       <td>
         <div style="display:flex; align-items:center; gap:8px;">
@@ -1169,10 +1199,12 @@ function exportarExcelAvances() {
     Seccion: r.seccion,
     Jefe_Seccion: r.coordinador,
     Promotores: r.promotores,
-    Registrados: r.registrados,
-    Asistieron: r.asistieron,
-    Pendientes: r.pendientes,
-    Avance: `${r.pct}%`
+    Padron_Nuestro: r.propiosReg,
+    Votos_Nuestros: r.propiosAsis,
+    Votos_Externos: r.externosAsis,
+    Total_Votantes_Global: r.totalGlobal,
+    Pendientes_Nuestros: r.pendientes,
+    Efectividad_Propia: `${r.pct}%`
   }));
   const ws = XLSX.utils.json_to_sheet(filas);
   const wb = XLSX.utils.book_new();
@@ -1185,15 +1217,17 @@ function exportarPDFAvances() {
     r.seccion,
     r.coordinador,
     String(r.promotores),
-    String(r.registrados),
-    String(r.asistieron),
+    String(r.propiosReg),
+    String(r.propiosAsis),
+    String(r.externosAsis),
+    String(r.totalGlobal),
     String(r.pendientes),
     `${r.pct}%`
   ]);
   generarPDFTabla({
-    titulo: 'Avances y Resumen General por Sección',
+    titulo: 'Avances Generales · Votación Global (Nuestros vs. Externos)',
     subtitulo: 'Desglose de las 60 secciones electorales',
-    columnas: ['Sección', 'Jefe de Sección', 'Promotores', 'Registrados', 'Asistieron', 'Pendientes', '% Asistencia'],
+    columnas: ['Sección', 'Jefe de Sección', 'Prom.', 'Padrón Nuestro', 'V. Nuestros', 'V. Externos', 'Total Global', 'Pend.', '% Propio'],
     filas,
     nombreArchivo: 'Avances_Secciones_Cunduacan_2027.pdf'
   });
@@ -1205,6 +1239,7 @@ function exportarPDFAvances() {
 function calcularEstadisticasPromotores() {
   const referidosPorPromotor = new Map();
   cacheSimpatizantes.forEach(s => {
+    if (s.es_externo) return;
     const ref = String(s.referencia || '').trim().toUpperCase();
     if (!ref) return;
     if (!referidosPorPromotor.has(ref)) {
@@ -1571,7 +1606,7 @@ async function exportarPDFAvancePromotores() {
 }
 
 // ==========================================
-// 2. SIMPATIZANTES Y PASE DE LISTA
+// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO
 // ==========================================
 async function cargarSimpatizantes() {
   if (esCapturista()) return;
@@ -1603,10 +1638,13 @@ async function cargarSimpatizantes() {
 function obtenerSimpatizantesFiltrados() {
   const fSec = (document.getElementById('filtro-simp-seccion')?.value || '').trim();
   const fBusq = (document.getElementById('filtro-simp-busqueda')?.value || '').trim().toUpperCase();
+  const fOrig = document.getElementById('filtro-simp-origen')?.value || 'todos';
   const fAsis = document.getElementById('filtro-simp-asistencia')?.value || 'todos';
 
   return cacheSimpatizantes.filter(s => {
     if (fSec && !String(s.seccion).includes(fSec)) return false;
+    if (fOrig === 'propios' && s.es_externo) return false;
+    if (fOrig === 'externos' && !s.es_externo) return false;
     if (fAsis === 'si' && !s.asistio) return false;
     if (fAsis === 'no' && s.asistio) return false;
     if (fBusq) {
@@ -1626,8 +1664,9 @@ function renderizarSimpatizantes() {
 
   const fSec = (document.getElementById('filtro-simp-seccion')?.value || '').trim();
   const fBusq = (document.getElementById('filtro-simp-busqueda')?.value || '').trim().toUpperCase();
+  const fOrig = document.getElementById('filtro-simp-origen')?.value || 'todos';
   const fAsis = document.getElementById('filtro-simp-asistencia')?.value || 'todos';
-  const meta = paginarLista('simpatizantes', filtrados, `${fSec}|${fBusq}|${fAsis}`);
+  const meta = paginarLista('simpatizantes', filtrados, `${fSec}|${fBusq}|${fOrig}|${fAsis}`);
 
   tbody.innerHTML = meta.itemsPagina.map(s => `
     <tr>
@@ -1635,6 +1674,11 @@ function renderizarSimpatizantes() {
         <input type="checkbox" ${s.asistio ? 'checked' : ''} onchange="toggleAsistencia(${s.id}, this.checked)" style="width:18px; height:18px; accent-color: var(--morado-principal); cursor:pointer;" />
       </td>
       <td><span class="badge badge-morado">${s.seccion}</span></td>
+      <td>
+        ${s.es_externo
+          ? '<span class="badge badge-ambar">Externo</span>'
+          : '<span class="badge badge-verde">Nuestro</span>'}
+      </td>
       <td><strong>${s.nombre}</strong></td>
       <td style="font-family:monospace; font-size:0.84rem;">${s.curp || '-'}</td>
       <td style="font-family:monospace; font-size:0.84rem;">${s.clave_elector || '-'}</td>
@@ -1651,9 +1695,76 @@ function renderizarSimpatizantes() {
   renderizarPaginacion('simpatizantes', tbody, meta);
 }
 
+async function registrarVotoExternoRapido(e) {
+  e.preventDefault();
+  if (guardandoVotoExterno) return;
+
+  const inputNombre = document.getElementById('pl-ext-nombre');
+  const inputSeccion = document.getElementById('pl-ext-seccion');
+  const btnGuardar = document.getElementById('btn-guardar-voto-externo');
+
+  const nombre = String(inputNombre?.value || '').trim();
+  if (!nombre) return;
+
+  const seccion = esPaseLista()
+    ? String(usuarioActual?.seccion_asignada || '').trim()
+    : String(inputSeccion?.value || '').trim();
+
+  if (!esPaseLista() && !seccion) {
+    mostrarEstadoINE('votoExterno', 'Indica la sección electoral en la que vota el ciudadano externo.', 'alerta');
+    if (inputSeccion) inputSeccion.focus();
+    return;
+  }
+
+  guardandoVotoExterno = true;
+  if (btnGuardar) btnGuardar.disabled = true;
+
+  try {
+    const res = await fetch('/api/simpatizantes/externo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nombre,
+        seccion,
+        rol: usuarioActual ? usuarioActual.rol : '',
+        seccion_asignada: usuarioActual ? usuarioActual.seccion_asignada : ''
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (data.yaEnLista) {
+        const filtroNombre = document.getElementById('pl-filtro-nombre');
+        if (filtroNombre) filtroNombre.value = nombre;
+        renderizarPaseLista();
+        mostrarEstadoINE('votoExterno', data.error, 'alerta');
+      } else {
+        mostrarEstadoINE('votoExterno', data.error || 'No se pudo registrar el voto externo.', 'error');
+      }
+      return;
+    }
+
+    if (inputNombre) inputNombre.value = '';
+    mostrarEstadoINE(
+      'votoExterno',
+      `✓ Voto externo registrado: ${data.registro?.nombre || nombre.toUpperCase()} (Sección ${data.registro?.seccion || seccion}).`,
+      'ok'
+    );
+
+    await cargarSimpatizantes();
+    if (esSuperUsuario()) await cargarAvances();
+  } catch {
+    mostrarEstadoINE('votoExterno', 'Error de conexión al registrar voto externo.', 'error');
+  } finally {
+    guardandoVotoExterno = false;
+    if (btnGuardar) btnGuardar.disabled = false;
+  }
+}
+
 function obtenerPaseListaFiltrado() {
   const fSec = (document.getElementById('pl-filtro-seccion')?.value || '').trim();
   const fNom = (document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
+  const fOrig = document.getElementById('pl-filtro-origen')?.value || 'todos';
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
 
   return cacheSimpatizantes.filter(s => {
@@ -1662,6 +1773,8 @@ function obtenerPaseListaFiltrado() {
     } else if (fSec && !String(s.seccion).includes(fSec)) {
       return false;
     }
+    if (fOrig === 'propios' && s.es_externo) return false;
+    if (fOrig === 'externos' && !s.es_externo) return false;
     if (fEst === 'si' && !s.asistio) return false;
     if (fEst === 'no' && s.asistio) return false;
     if (fNom) {
@@ -1688,6 +1801,7 @@ function renderizarPaseLista() {
         <tr>
           <th>Nombre Completo</th>
           <th>Sección</th>
+          <th>Origen</th>
           <th>Confirmación</th>
         </tr>
       `;
@@ -1696,6 +1810,7 @@ function renderizarPaseLista() {
         <tr>
           <th>Status</th>
           <th>Sección</th>
+          <th>Origen</th>
           <th>Nombre Completo</th>
           <th>Localidad</th>
           <th>Promotor / Referencia</th>
@@ -1706,26 +1821,40 @@ function renderizarPaseLista() {
   }
 
   const filtrados = obtenerPaseListaFiltrado();
-  const asistieron = filtrados.filter(s => s.asistio).length;
+  const propios = filtrados.filter(s => !s.es_externo);
+  const externos = filtrados.filter(s => Boolean(s.es_externo));
 
-  const plTotalEl = document.getElementById('pl-total');
+  const propiosAsistieron = propios.filter(s => s.asistio).length;
+  const externosAsistieron = externos.filter(s => s.asistio).length;
+  const totalGlobal = propiosAsistieron + externosAsistieron;
+  const pendientesPropios = propios.filter(s => !s.asistio).length;
+
+  const plGlobalEl = document.getElementById('pl-global');
   const plAsisEl = document.getElementById('pl-asistieron');
+  const plExtEl = document.getElementById('pl-externos');
   const plPendEl = document.getElementById('pl-pendientes');
-  if (plTotalEl) plTotalEl.textContent = filtrados.length;
-  if (plAsisEl) plAsisEl.textContent = asistieron;
-  if (plPendEl) plPendEl.textContent = filtrados.length - asistieron;
+  if (plGlobalEl) plGlobalEl.textContent = totalGlobal;
+  if (plAsisEl) plAsisEl.textContent = propiosAsistieron;
+  if (plExtEl) plExtEl.textContent = externosAsistieron;
+  if (plPendEl) plPendEl.textContent = pendientesPropios;
 
   const fSec = (document.getElementById('pl-filtro-seccion')?.value || '').trim();
   const fNom = (document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
+  const fOrig = document.getElementById('pl-filtro-origen')?.value || 'todos';
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
   const secFija = soloBasicoPaseLista ? String(usuarioActual.seccion_asignada || '') : fSec;
-  const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}|${fEst}`);
+  const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}|${fOrig}|${fEst}`);
 
   if (soloBasicoPaseLista) {
     tbody.innerHTML = meta.itemsPagina.map(s => `
       <tr>
         <td class="celda-nombre-pl"><strong>${s.nombre}</strong></td>
         <td><span class="badge badge-morado">${s.seccion}</span></td>
+        <td>
+          ${s.es_externo
+            ? '<span class="badge badge-ambar">Externo</span>'
+            : '<span class="badge badge-verde">Nuestro</span>'}
+        </td>
         <td>
           ${s.asistio
             ? '<button type="button" class="btn btn-sm btn-gris" disabled style="opacity:0.78; cursor:not-allowed;">🔒 Confirmado</button>'
@@ -1745,6 +1874,11 @@ function renderizarPaseLista() {
           : '<span class="badge badge-ambar">Pendiente</span>'}
       </td>
       <td><span class="badge badge-morado">${s.seccion}</span></td>
+      <td>
+        ${s.es_externo
+          ? '<span class="badge badge-ambar">Externo</span>'
+          : '<span class="badge badge-verde">Nuestro</span>'}
+      </td>
       <td><strong>${s.nombre}</strong></td>
       <td>${s.localidad || ''}</td>
       <td>${s.referencia || ''}</td>
@@ -1764,6 +1898,7 @@ function exportarExcelPaseLista() {
 
   const datos = obtenerPaseListaFiltrado().map(s => ({
     Estado: s.asistio ? 'ASISTIO' : 'PENDIENTE',
+    Origen: s.es_externo ? 'EXTERNO' : 'NUESTRO',
     Seccion: s.seccion,
     Nombre: s.nombre,
     CURP: s.curp || '',
@@ -1783,15 +1918,16 @@ function exportarPDFPaseLista() {
 
   const filas = obtenerPaseListaFiltrado().map(s => [
     s.asistio ? 'ASISTIÓ' : 'PENDIENTE',
+    s.es_externo ? 'EXTERNO' : 'NUESTRO',
     s.seccion,
     s.nombre,
     s.localidad || '-',
     s.referencia || '-'
   ]);
   generarPDFTabla({
-    titulo: 'Pase de Lista · Control de Asistencia',
+    titulo: 'Pase de Lista · Control de Asistencia (Nuestros y Externos)',
     subtitulo: 'Padrón de verificación territorial',
-    columnas: ['Status', 'Sección', 'Nombre Completo', 'Localidad', 'Promotor / Referencia'],
+    columnas: ['Status', 'Origen', 'Sección', 'Nombre Completo', 'Localidad', 'Promotor / Referencia'],
     filas,
     nombreArchivo: 'Pase_de_Lista_Cunduacan_2027.pdf'
   });
@@ -1928,6 +2064,7 @@ function descargarPlantillaSimpatizantes() {
 function exportarExcelSimpatizantes() {
   const datos = obtenerSimpatizantesFiltrados().map(s => ({
     Seccion: s.seccion,
+    Origen: s.es_externo ? 'EXTERNO' : 'NUESTRO',
     Nombre: s.nombre,
     CURP: s.curp || '',
     Clave_Elector: s.clave_elector || '',
@@ -1945,6 +2082,7 @@ function exportarExcelSimpatizantes() {
 function exportarPDFSimpatizantes() {
   const filas = obtenerSimpatizantesFiltrados().map(s => [
     s.seccion,
+    s.es_externo ? 'EXTERNO' : 'NUESTRO',
     s.nombre,
     s.curp || '-',
     s.clave_elector || '-',
@@ -1955,8 +2093,8 @@ function exportarPDFSimpatizantes() {
   ]);
   generarPDFTabla({
     titulo: 'Base de Datos de Simpatizantes',
-    subtitulo: 'Padrón electoral municipal',
-    columnas: ['Sección', 'Nombre Completo', 'CURP', 'Clave de Elector', 'Teléfono', 'Localidad', 'Promotor / Ref.', 'Asistió'],
+    subtitulo: 'Padrón electoral municipal (Nuestros y Externos)',
+    columnas: ['Sección', 'Origen', 'Nombre Completo', 'CURP', 'Clave Elector', 'Teléfono', 'Localidad', 'Promotor / Ref.', 'Asistió'],
     filas,
     nombreArchivo: 'Simpatizantes_Cunduacan_2027.pdf'
   });
@@ -2039,7 +2177,7 @@ function renderizarPromotores() {
   tbody.innerHTML = meta.itemsPagina.map(p => {
     const nombreProm = String(p.nombre || '').trim().toUpperCase();
     const totalReferidos = cacheSimpatizantes.filter(
-      s => String(s.referencia || '').trim().toUpperCase() === nombreProm
+      s => !s.es_externo && String(s.referencia || '').trim().toUpperCase() === nombreProm
     ).length;
 
     return `
@@ -2128,7 +2266,7 @@ function exportarExcelPromotores() {
   const datos = obtenerPromotoresFiltrados().map(p => {
     const nombreProm = String(p.nombre || '').trim().toUpperCase();
     const totalReferidos = cacheSimpatizantes.filter(
-      s => String(s.referencia || '').trim().toUpperCase() === nombreProm
+      s => !s.es_externo && String(s.referencia || '').trim().toUpperCase() === nombreProm
     ).length;
     return {
       Seccion: p.seccion,
@@ -2148,7 +2286,7 @@ function exportarPDFPromotores() {
   const filas = obtenerPromotoresFiltrados().map(p => {
     const nombreProm = String(p.nombre || '').trim().toUpperCase();
     const totalReferidos = cacheSimpatizantes.filter(
-      s => String(s.referencia || '').trim().toUpperCase() === nombreProm
+      s => !s.es_externo && String(s.referencia || '').trim().toUpperCase() === nombreProm
     ).length;
     return [
       p.seccion,
@@ -3511,8 +3649,7 @@ async function enviarRegistroEstructura() {
     }
 
     resetFormEstructura();
-    await cargarEstructura();
-    renderizarAvances();
+    await Promise.all([cargarEstructura(), cargarSimpatizantes(), cargarAvances()]);
     return data.registro;
   } finally {
     guardandoEstructura = false;
@@ -4055,9 +4192,17 @@ async function generarCedulaActivismoPDF(reg = {}, opciones = { vacia: false }) 
   const lineasAviso = doc.splitTextToSize(textoAviso, anchoUtil);
   doc.text(lineasAviso.slice(0, 3), margenX, footerY);
 
+  const apellidoArchivo = String(reg.apellido_paterno || 'EST')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ñ/gi, 'N')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '') || 'EST';
+
   const nombreArchivo = esVacia
     ? 'Cedula_Activismo_Vacia_Cunduacan_2027.pdf'
-    : `Cedula_Activismo_${folio}_${reg.apellido_paterno || 'EST'}.pdf`;
+    : `Cedula_Activismo_${folio}_${apellidoArchivo}.pdf`;
 
   doc.save(nombreArchivo);
 }
@@ -4162,11 +4307,10 @@ function resetFormEstructura() {
 }
 
 async function eliminarEstructura(id) {
-  if (!confirm('¿Eliminar este integrante de la estructura?')) return;
+  if (!confirm('¿Eliminar este integrante de la estructura (también se quitará su registro automático de simpatizantes)?')) return;
   const res = await fetch(`/api/estructura/${id}`, { method: 'DELETE' });
   if (res.ok) {
-    await cargarEstructura();
-    renderizarAvances();
+    await Promise.all([cargarEstructura(), cargarSimpatizantes(), cargarAvances()]);
   }
 }
 
@@ -4207,8 +4351,7 @@ async function importarExcelEstructura(e) {
   const data = await res.json();
   alert(data.mensaje || data.error);
   e.target.value = '';
-  await cargarEstructura();
-  renderizarAvances();
+  await Promise.all([cargarEstructura(), cargarSimpatizantes(), cargarAvances()]);
 }
 
 function exportarPDFEstructura() {

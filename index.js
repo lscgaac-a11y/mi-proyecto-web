@@ -187,6 +187,103 @@ function validarDisponibilidadEstructuraEnLista(registrosExistentes, { idExcluir
   return null;
 }
 
+// ==========================================
+// SINCRONIZACIÓN AUTOMÁTICA DE ESTRUCTURA -> SIMPATIZANTES
+// ==========================================
+async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
+  if (!regEst || !regEst.id) return;
+
+  const apellidos = normalizarTexto(regEst.apellidos) ||
+    `${normalizarTexto(regEst.apellido_paterno)} ${normalizarTexto(regEst.apellido_materno)}`.trim();
+  const nombres = normalizarTexto(regEst.nombres);
+  const nombreCompleto = `${apellidos} ${nombres}`.trim();
+  if (!nombreCompleto) return;
+
+  const secIne = normalizarSeccion(regEst.seccion_ine);
+  const primeraSecAsig = normalizarSeccion(String(regEst.seccion || '').split(',')[0]);
+  const seccionVoto = secIne || primeraSecAsig;
+  if (!seccionVoto) return;
+
+  const curp = normalizarCodigoINE(regEst.curp);
+  const claveElector = normalizarCodigoINE(regEst.clave_elector);
+  const telefono = String(regEst.telefono || '').trim();
+  const localidad = normalizarTexto(regEst.localidad);
+  const rolTexto = normalizarTexto(regEst.rol || 'ESTRUCTURA');
+  const referencia = `ESTRUCTURA · ${rolTexto}`;
+
+  // 1. Buscar si ya existe un simpatizante vinculado a este estructura_id
+  const porEstId = await pool.query(
+    'SELECT id FROM simpatizantes WHERE estructura_id = $1 LIMIT 1',
+    [regEst.id]
+  );
+
+  if (porEstId.rows.length > 0) {
+    await pool.query(
+      `UPDATE simpatizantes SET
+        nombre = $1,
+        curp = $2,
+        clave_elector = $3,
+        telefono = $4,
+        seccion = $5,
+        localidad = $6,
+        referencia = $7,
+        es_externo = FALSE
+      WHERE id = $8`,
+      [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, porEstId.rows[0].id]
+    );
+    return;
+  }
+
+  // 2. Evitar duplicado si ya estaba capturado manualmente en simpatizantes (por CURP o por nombre + sección)
+  let existente = null;
+  if (curp && curp.length >= 10) {
+    const porCurp = await pool.query(
+      'SELECT id FROM simpatizantes WHERE curp = $1 AND COALESCE(es_externo, FALSE) = FALSE LIMIT 1',
+      [curp]
+    );
+    if (porCurp.rows.length > 0) existente = porCurp.rows[0];
+  }
+
+  if (!existente) {
+    const porNombre = await pool.query(
+      'SELECT id FROM simpatizantes WHERE nombre = $1 AND seccion = $2 AND COALESCE(es_externo, FALSE) = FALSE LIMIT 1',
+      [nombreCompleto, seccionVoto]
+    );
+    if (porNombre.rows.length > 0) existente = porNombre.rows[0];
+  }
+
+  if (existente) {
+    await pool.query(
+      `UPDATE simpatizantes SET
+        estructura_id = $1,
+        curp = COALESCE(NULLIF($2, ''), curp),
+        clave_elector = COALESCE(NULLIF($3, ''), clave_elector),
+        telefono = COALESCE(NULLIF($4, ''), telefono),
+        localidad = COALESCE(NULLIF($5, ''), localidad),
+        referencia = CASE WHEN COALESCE(referencia, '') = '' THEN $6 ELSE referencia END,
+        es_externo = FALSE
+      WHERE id = $7`,
+      [regEst.id, curp, claveElector, telefono, localidad, referencia, existente.id]
+    );
+    return;
+  }
+
+  // 3. Insertar como simpatizante propio vinculado a la estructura
+  await pool.query(
+    `INSERT INTO simpatizantes (
+      nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8)`,
+    [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, regEst.id]
+  );
+}
+
+async function sincronizarTodaEstructuraASimpatizantes() {
+  const res = await pool.query('SELECT * FROM estructura ORDER BY id ASC');
+  for (const row of res.rows) {
+    await sincronizarIntegranteEstructuraASimpatizantes(row);
+  }
+}
+
 function limpiarDireccionINE(dir) {
   let texto = normalizarTexto(dir)
     .normalize('NFD')
@@ -267,11 +364,15 @@ async function inicializarBD() {
       localidad VARCHAR(200),
       referencia VARCHAR(200),
       asistio BOOLEAN DEFAULT FALSE,
+      es_externo BOOLEAN DEFAULT FALSE,
+      estructura_id INTEGER,
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS curp VARCHAR(30);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS clave_elector VARCHAR(30);
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS es_externo BOOLEAN DEFAULT FALSE;
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS estructura_id INTEGER;
 
     CREATE TABLE IF NOT EXISTS promotores (
       id SERIAL PRIMARY KEY,
@@ -329,6 +430,7 @@ async function inicializarBD() {
     ALTER TABLE configuracion_zonas ADD COLUMN IF NOT EXISTS detalle_rutas TEXT NOT NULL DEFAULT '[]';
 
     CREATE INDEX IF NOT EXISTS idx_simp_seccion ON simpatizantes(seccion);
+    CREATE INDEX IF NOT EXISTS idx_simp_estructura_id ON simpatizantes(estructura_id);
     CREATE INDEX IF NOT EXISTS idx_prom_seccion ON promotores(seccion);
     CREATE INDEX IF NOT EXISTS idx_est_zona ON estructura(zona);
   `);
@@ -338,6 +440,9 @@ async function inicializarBD() {
     VALUES ('admin', 'admin123', 'admin', FALSE)
     ON CONFLICT (usuario) DO NOTHING;
   `);
+
+  // Cargar automáticamente a simpatizantes todas las personas registradas en estructura principal
+  await sincronizarTodaEstructuraASimpatizantes();
 }
 
 // ==========================================
@@ -608,13 +713,17 @@ app.delete('/api/usuarios/:id', async (req, res) => {
 });
 
 // ==========================================
-// AVANCES POR SECCIÓN
+// AVANCES POR SECCIÓN (GLOBAL + DIVISIÓN NUESTROS VS EXTERNOS)
 // ==========================================
 app.get('/api/avances', async (_req, res) => {
   try {
     const result = await pool.query(`
       SELECT
         seccion,
+        COUNT(*) FILTER (WHERE COALESCE(es_externo, FALSE) = FALSE)::int AS propios_registrados,
+        COUNT(*) FILTER (WHERE COALESCE(es_externo, FALSE) = FALSE AND asistio = TRUE)::int AS propios_asistieron,
+        COUNT(*) FILTER (WHERE COALESCE(es_externo, FALSE) = TRUE AND asistio = TRUE)::int AS externos_asistieron,
+        COUNT(*) FILTER (WHERE asistio = TRUE)::int AS total_votantes_global,
         COUNT(*)::int AS total_registrados,
         COUNT(*) FILTER (WHERE asistio = TRUE)::int AS total_asistieron
       FROM simpatizantes
@@ -629,7 +738,7 @@ app.get('/api/avances', async (_req, res) => {
 });
 
 // ==========================================
-// SIMPATIZANTES Y PASE DE LISTA
+// SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (DÍA DE LA ELECCIÓN)
 // ==========================================
 app.get('/api/simpatizantes-todos', async (_req, res) => {
   try {
@@ -647,7 +756,7 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
     const soloBasico = String(req.query.basico || '') === '1';
 
     const consulta = soloBasico
-      ? 'SELECT id, nombre, seccion, asistio FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
+      ? 'SELECT id, nombre, seccion, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
       : 'SELECT * FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC';
 
     const result = await pool.query(consulta, [sec]);
@@ -658,11 +767,66 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
   }
 });
 
+// Registro rápido de Voto Externo (Día de la Elección: solo Nombre y Sección)
+app.post('/api/simpatizantes/externo', async (req, res) => {
+  try {
+    const { nombre, seccion, rol, seccion_asignada } = req.body;
+    const nombreNorm = normalizarTexto(nombre);
+    if (!nombreNorm || nombreNorm.length < 3) {
+      return res.status(400).json({ error: 'Escribe el nombre completo del votante externo.' });
+    }
+
+    const secFinal = rol === 'pase_lista'
+      ? normalizarSeccion(seccion_asignada)
+      : normalizarSeccion(seccion);
+
+    if (!secFinal || !SECCIONES_CUNDUACAN.has(secFinal)) {
+      return res.status(400).json({ error: 'Selecciona una sección electoral válida de Cunduacán.' });
+    }
+
+    // Verificar que la persona no esté ya en nuestras listas ni registrada previamente como externo en esa sección
+    const dupCheck = await pool.query(
+      'SELECT id, nombre, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1 AND nombre = $2 LIMIT 1',
+      [secFinal, nombreNorm]
+    );
+
+    if (dupCheck.rows.length > 0) {
+      const regDup = dupCheck.rows[0];
+      if (!regDup.es_externo) {
+        return res.status(409).json({
+          yaEnLista: true,
+          error: `"${nombreNorm}" YA está en nuestras listas de la Sección ${secFinal}. Búscalo en el listado para confirmar su asistencia como voto nuestro.`
+        });
+      }
+      return res.status(409).json({
+        error: `"${nombreNorm}" ya fue registrado anteriormente como voto externo en la Sección ${secFinal}.`
+      });
+    }
+
+    const inserted = await pool.query(
+      `INSERT INTO simpatizantes (
+        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo
+      ) VALUES ($1, '', '', '', $2, '', 'VOTO EXTERNO (JORNADA)', TRUE, TRUE)
+      RETURNING *`,
+      [nombreNorm, secFinal]
+    );
+
+    res.json({ ok: true, registro: inserted.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al registrar el voto externo.' });
+  }
+});
+
 app.post('/api/simpatizantes', async (req, res) => {
   try {
-    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia } = req.body;
+    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, es_externo, asistio } = req.body;
+    const esExt = Boolean(es_externo);
+    const asisFinal = esExt ? true : Boolean(asistio);
+    const refFinal = esExt ? 'VOTO EXTERNO (JORNADA)' : normalizarTexto(referencia);
+
     await pool.query(
-      'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [
         normalizarTexto(nombre),
         normalizarCodigoINE(curp),
@@ -670,7 +834,9 @@ app.post('/api/simpatizantes', async (req, res) => {
         String(telefono || '').trim(),
         normalizarSeccion(seccion),
         normalizarTexto(localidad),
-        normalizarTexto(referencia)
+        refFinal,
+        asisFinal,
+        esExt
       ]
     );
     res.json({ ok: true });
@@ -747,7 +913,7 @@ app.post('/api/simpatizantes/importar', async (req, res) => {
     for (const r of registros) {
       if (!r.nombre || !r.seccion) continue;
       await pool.query(
-        'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)',
         [
           normalizarTexto(r.nombre),
           normalizarCodigoINE(r.curp),
@@ -898,7 +1064,6 @@ app.post('/api/zonas-config', async (req, res) => {
       });
     }
 
-    // Validar que ninguna ruta ni sección esté ya asignada en otra zona o duplicada en esta misma zona
     const otrasZonasRes = await pool.query(
       'SELECT zona, rutas, secciones, detalle_rutas FROM configuracion_zonas WHERE zona <> $1',
       [zonaNum]
@@ -981,7 +1146,7 @@ app.delete('/api/zonas-config/:zona', async (req, res) => {
 });
 
 // ==========================================
-// ESTRUCTURA PRINCIPAL (REGIONAL, ZONA, RUTA, SECCIÓN CON BLOQUEO ANTI-DUPLICADOS)
+// ESTRUCTURA PRINCIPAL (SINCRONIZADA AUTOMÁTICAMENTE CON SIMPATIZANTES)
 // ==========================================
 app.get('/api/estructura', async (_req, res) => {
   try {
@@ -1093,7 +1258,10 @@ app.post('/api/estructura', async (req, res) => {
       [folioGenerado, row.id]
     );
 
-    res.json({ ok: true, registro: updated.rows[0] });
+    const registroFinal = updated.rows[0];
+    await sincronizarIntegranteEstructuraASimpatizantes(registroFinal);
+
+    res.json({ ok: true, registro: registroFinal });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al guardar en estructura.' });
@@ -1200,7 +1368,13 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         req.params.id
       ]
     );
-    res.json({ ok: true, registro: updated.rows[0] });
+
+    const registroFinal = updated.rows[0];
+    if (registroFinal) {
+      await sincronizarIntegranteEstructuraASimpatizantes(registroFinal);
+    }
+
+    res.json({ ok: true, registro: registroFinal });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al editar estructura.' });
@@ -1255,7 +1429,7 @@ app.post('/api/estructura/importar', async (req, res) => {
           apellido_paterno, apellido_materno, nombres, apellidos,
           fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-        RETURNING id`,
+        RETURNING *`,
         [
           rolFinal,
           zonaNum,
@@ -1277,14 +1451,16 @@ app.post('/api/estructura/importar', async (req, res) => {
           normalizarCP(r.codigo_postal)
         ]
       );
-      const newId = ins.rows[0].id;
-      await pool.query(
-        'UPDATE estructura SET folio = $1 WHERE id = $2',
-        [construirFolioEstructura(rolFinal, newId), newId]
+      const row = ins.rows[0];
+      const updated = await pool.query(
+        'UPDATE estructura SET folio = $1 WHERE id = $2 RETURNING *',
+        [construirFolioEstructura(rolFinal, row.id), row.id]
       );
 
+      await sincronizarIntegranteEstructuraASimpatizantes(updated.rows[0]);
+
       acumulados.push({
-        id: newId,
+        id: row.id,
         rol: rolFinal,
         zona: zonaNum,
         zonas: zonasTexto,
@@ -1297,7 +1473,7 @@ app.post('/api/estructura/importar', async (req, res) => {
     const extraMsg = omitidosDuplicados > 0
       ? ` (${omitidosDuplicados} omitidos por estar ya asignados)`
       : '';
-    res.json({ ok: true, mensaje: `Se importaron ${insertados} integrantes a la estructura correctamente.${extraMsg}` });
+    res.json({ ok: true, mensaje: `Se importaron ${insertados} integrantes a la estructura y a simpatizantes.${extraMsg}` });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al importar estructura desde Excel.' });
@@ -1306,6 +1482,7 @@ app.post('/api/estructura/importar', async (req, res) => {
 
 app.delete('/api/estructura/:id', async (req, res) => {
   try {
+    await pool.query('DELETE FROM simpatizantes WHERE estructura_id = $1', [req.params.id]);
     await pool.query('DELETE FROM estructura WHERE id = $1', [req.params.id]);
     res.json({ ok: true });
   } catch (err) {
