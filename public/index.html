@@ -372,30 +372,7 @@
           </div>
         </div>
 
-        <!-- CAPTURA RÁPIDA DE VOTO EXTERNO (SOLO NOMBRE SIN ACENTOS) -->
-        <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
-          <div class="card-header-flex" style="margin-bottom:8px;">
-            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
-          </div>
-          <p id="pl-ext-instruccion" style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
-            Si la persona no aparece en la búsqueda de abajo, escribe su nombre completo <strong>sin acentos</strong> (igual que en la credencial INE) para registrarla.
-          </p>
-          <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
-            <div class="campo" style="grid-column: span 2;">
-              <label for="pl-ext-nombre">Nombre Completo (Sin acentos) *</label>
-              <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
-            </div>
-            <div id="grupo-pl-ext-seccion" class="campo">
-              <label for="pl-ext-seccion">Sección Electoral *</label>
-              <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
-            </div>
-            <div class="campo-acciones">
-              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Externo</button>
-            </div>
-          </form>
-          <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
-        </div>
-
+        <!-- 1. BÚSQUEDA Y CONFIRMACIÓN EN LISTA (ARRIBA) -->
         <div class="card">
           <div id="pl-header-tabla" class="card-header-flex">
             <h3 id="pl-titulo-tabla">Buscar en Lista</h3>
@@ -426,6 +403,30 @@
               <tbody id="tabla-pase-lista-body"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- 2. CAPTURA RÁPIDA DE VOTO EXTERNO (ABAJO) -->
+        <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
+          <div class="card-header-flex" style="margin-bottom:8px;">
+            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
+          </div>
+          <p id="pl-ext-instruccion" style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
+            Si la persona no aparece en la búsqueda de arriba, escribe su nombre completo <strong>sin acentos</strong> (igual que en la credencial INE) para registrarla.
+          </p>
+          <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
+            <div class="campo" style="grid-column: span 2;">
+              <label for="pl-ext-nombre">Nombre Completo (Sin acentos) *</label>
+              <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
+            </div>
+            <div id="grupo-pl-ext-seccion" class="campo">
+              <label for="pl-ext-seccion">Sección Electoral *</label>
+              <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+            </div>
+            <div class="campo-acciones">
+              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Externo</button>
+            </div>
+          </form>
+          <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
       </section>
 
