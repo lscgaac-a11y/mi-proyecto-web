@@ -45,6 +45,11 @@ let guardandoEstructura = false;
 let guardandoVotoExterno = false;
 let snapshotEscaneoEstructura = null;
 
+// Estado del modal y gráfica de detalle por sección
+let chartDetalleSeccion = null;
+let seccionDetalleActual = null;
+let tipoGraficaSeccion = 'bar';
+
 const estadoPaginacion = {
   avances: { pagina: 1, filtroHash: '' },
   avancePromotores: { pagina: 1, filtroHash: '' },
@@ -567,6 +572,12 @@ document.addEventListener('DOMContentLoaded', () => {
   configurarBloqueoAcentosNombres();
   actualizarVistaPreviaLogos();
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      cerrarDetalleSeccion();
+    }
+  });
+
   const guardado = localStorage.getItem('usuario_territorial');
   if (guardado) {
     try {
@@ -1065,7 +1076,6 @@ function iniciarSesionUI() {
     document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
       if (btn.dataset.vista !== 'sec-pase-lista') btn.classList.add('oculto');
     });
-    // Ocultar toda la información de conteos, exportaciones y filtros extra; dejar solo búsqueda y registro de externo
     if (plKpiGrid) plKpiGrid.classList.add('oculto');
     if (plAccionesExport) plAccionesExport.classList.add('oculto');
     if (plFiltroSeccion) plFiltroSeccion.classList.add('oculto');
@@ -1116,68 +1126,67 @@ async function cargarTodo() {
 }
 
 // ==========================================
-// 1. AVANCES Y RESUMEN GENERAL (GLOBAL + NUESTROS VS EXTERNOS)
+// 1. AVANCES Y RESUMEN GENERAL (GLOBAL + NUESTROS VS EXTERNOS + GRÁFICA POR SECCIÓN)
 // ==========================================
 async function cargarAvances() {
   const res = await fetch('/api/avances');
   if (res.ok) {
     cacheAvances = await res.json();
     renderizarAvances();
+    if (seccionDetalleActual) {
+      actualizarContenidoDetalleSeccion(seccionDetalleActual);
+    }
   }
 }
 
-function obtenerFilasAvances() {
+function obtenerDatosUnaSeccion(sec) {
   const mapaAvances = new Map(cacheAvances.map(a => [a.seccion, a]));
+  const dato = mapaAvances.get(sec) || {
+    propios_registrados: 0,
+    propios_asistieron: 0,
+    externos_asistieron: 0,
+    total_votantes_global: 0
+  };
+  const propiosReg = Number(dato.propios_registrados ?? dato.total_registrados ?? 0);
+  const propiosAsis = Number(dato.propios_asistieron ?? 0);
+  const externosAsis = Number(dato.externos_asistieron ?? 0);
+  const totalGlobal = propiosAsis + externosAsis;
+  const pendientes = Math.max(0, propiosReg - propiosAsis);
+  const pct = propiosReg > 0
+    ? ((propiosAsis / propiosReg) * 100).toFixed(1)
+    : '0.0';
+
+  const promsSec = cachePromotores.filter(p => p.seccion === sec).length;
+  const coordSec = cacheEstructura.find(
+    e => (e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') &&
+         String(e.seccion).split(',').map(s => s.trim()).includes(sec)
+  );
+
+  return {
+    seccion: sec,
+    coordinador: coordSec ? `${coordSec.nombres} ${coordSec.apellidos}` : 'Sin asignar',
+    promotores: promsSec,
+    propiosReg,
+    propiosAsis,
+    externosAsis,
+    totalGlobal,
+    pendientes,
+    pct
+  };
+}
+
+function obtenerFilasAvances() {
   const fSec = (document.getElementById('filtro-avances-seccion')?.value || '').trim();
   const fEst = document.getElementById('filtro-avances-estado')?.value || 'todas';
 
   return SECCIONES_CUNDUACAN
-    .filter(sec => {
-      const dato = mapaAvances.get(sec) || {
-        propios_registrados: 0,
-        propios_asistieron: 0,
-        externos_asistieron: 0,
-        total_votantes_global: 0
-      };
-      const tieneActividad = (dato.propios_registrados || 0) > 0 || (dato.externos_asistieron || 0) > 0;
-      if (fSec && !sec.includes(fSec)) return false;
+    .map(sec => obtenerDatosUnaSeccion(sec))
+    .filter(r => {
+      const tieneActividad = r.propiosReg > 0 || r.externosAsis > 0;
+      if (fSec && !r.seccion.includes(fSec)) return false;
       if (fEst === 'con' && !tieneActividad) return false;
       if (fEst === 'sin' && tieneActividad) return false;
       return true;
-    })
-    .map(sec => {
-      const dato = mapaAvances.get(sec) || {
-        propios_registrados: 0,
-        propios_asistieron: 0,
-        externos_asistieron: 0,
-        total_votantes_global: 0
-      };
-      const propiosReg = Number(dato.propios_registrados ?? dato.total_registrados ?? 0);
-      const propiosAsis = Number(dato.propios_asistieron ?? 0);
-      const externosAsis = Number(dato.externos_asistieron ?? 0);
-      const totalGlobal = propiosAsis + externosAsis;
-      const pendientes = Math.max(0, propiosReg - propiosAsis);
-      const pct = propiosReg > 0
-        ? ((propiosAsis / propiosReg) * 100).toFixed(1)
-        : '0.0';
-
-      const promsSec = cachePromotores.filter(p => p.seccion === sec).length;
-      const coordSec = cacheEstructura.find(
-        e => (e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') &&
-             String(e.seccion).split(',').map(s => s.trim()).includes(sec)
-      );
-
-      return {
-        seccion: sec,
-        coordinador: coordSec ? `${coordSec.nombres} ${coordSec.apellidos}` : 'Sin asignar',
-        promotores: promsSec,
-        propiosReg,
-        propiosAsis,
-        externosAsis,
-        totalGlobal,
-        pendientes,
-        pct
-      };
     });
 }
 
@@ -1225,7 +1234,7 @@ function renderizarAvances() {
   const meta = paginarLista('avances', filas, `${fSec}|${fEst}`);
 
   tbody.innerHTML = meta.itemsPagina.map(r => `
-    <tr>
+    <tr class="fila-promotor-click" style="cursor:pointer;" onclick="abrirDetalleSeccion('${r.seccion}')" title="Haz clic para ver el global, efectividad y gráfica de la sección ${r.seccion}">
       <td><span class="badge badge-morado">${r.seccion}</span></td>
       <td>${r.coordinador === 'Sin asignar' ? '<span style="color:#9ca3af;">Sin asignar</span>' : r.coordinador}</td>
       <td>${r.promotores}</td>
@@ -1244,6 +1253,183 @@ function renderizarAvances() {
   `).join('');
 
   renderizarPaginacion('avances', tbody, meta);
+}
+
+// ==========================================
+// MODAL DETALLE Y GRÁFICA INTERACTIVA POR SECCIÓN
+// ==========================================
+function abrirDetalleSeccion(sec) {
+  const modal = document.getElementById('modal-detalle-seccion');
+  if (!modal) return;
+  seccionDetalleActual = sec;
+  modal.classList.remove('oculto');
+  actualizarContenidoDetalleSeccion(sec);
+}
+
+function cerrarDetalleSeccion() {
+  const modal = document.getElementById('modal-detalle-seccion');
+  if (modal) modal.classList.add('oculto');
+  seccionDetalleActual = null;
+  if (chartDetalleSeccion) {
+    chartDetalleSeccion.destroy();
+    chartDetalleSeccion = null;
+  }
+}
+
+function cambiarTipoGraficaSeccion(tipo) {
+  tipoGraficaSeccion = tipo === 'doughnut' ? 'doughnut' : 'bar';
+  const btnBar = document.getElementById('btn-graf-bar');
+  const btnDoughnut = document.getElementById('btn-graf-doughnut');
+  if (btnBar && btnDoughnut) {
+    btnBar.className = `btn btn-sm ${tipoGraficaSeccion === 'bar' ? 'btn-morado' : 'btn-gris'}`;
+    btnDoughnut.className = `btn btn-sm ${tipoGraficaSeccion === 'doughnut' ? 'btn-morado' : 'btn-gris'}`;
+  }
+  if (seccionDetalleActual) {
+    renderizarGraficaDetalleSeccion(obtenerDatosUnaSeccion(seccionDetalleActual));
+  }
+}
+
+function actualizarContenidoDetalleSeccion(sec) {
+  const datos = obtenerDatosUnaSeccion(sec);
+
+  const pctPropiosDelGlobal = datos.totalGlobal > 0
+    ? ((datos.propiosAsis / datos.totalGlobal) * 100).toFixed(1)
+    : '0.0';
+  const pctExternosDelGlobal = datos.totalGlobal > 0
+    ? ((datos.externosAsis / datos.totalGlobal) * 100).toFixed(1)
+    : '0.0';
+
+  const tituloEl = document.getElementById('det-sec-titulo');
+  const subtituloEl = document.getElementById('det-sec-subtitulo');
+  const globalEl = document.getElementById('det-sec-global');
+  const efecEl = document.getElementById('det-sec-efectividad');
+  const barraEl = document.getElementById('det-sec-barra');
+  const padronEl = document.getElementById('det-sec-padron');
+  const propiosEl = document.getElementById('det-sec-propios');
+  const propiosPctEl = document.getElementById('det-sec-propios-pct');
+  const externosEl = document.getElementById('det-sec-externos');
+  const externosPctEl = document.getElementById('det-sec-externos-pct');
+
+  if (tituloEl) tituloEl.textContent = `Sección ${datos.seccion}`;
+  if (subtituloEl) {
+    subtituloEl.textContent = `Jefe de Sección: ${datos.coordinador} · Promotores: ${datos.promotores} · Pendientes propios: ${datos.pendientes}`;
+  }
+  if (globalEl) globalEl.textContent = datos.totalGlobal;
+  if (efecEl) efecEl.textContent = `${datos.pct}%`;
+  if (barraEl) barraEl.style.width = `${Math.min(100, Number(datos.pct))}%`;
+  if (padronEl) padronEl.textContent = `${datos.propiosAsis} de ${datos.propiosReg} en padrón`;
+  if (propiosEl) propiosEl.textContent = datos.propiosAsis;
+  if (propiosPctEl) propiosPctEl.textContent = `${pctPropiosDelGlobal}% del global`;
+  if (externosEl) externosEl.textContent = datos.externosAsis;
+  if (externosPctEl) externosPctEl.textContent = `${pctExternosDelGlobal}% del global`;
+
+  const btnBar = document.getElementById('btn-graf-bar');
+  const btnDoughnut = document.getElementById('btn-graf-doughnut');
+  if (btnBar && btnDoughnut) {
+    btnBar.className = `btn btn-sm ${tipoGraficaSeccion === 'bar' ? 'btn-morado' : 'btn-gris'}`;
+    btnDoughnut.className = `btn btn-sm ${tipoGraficaSeccion === 'doughnut' ? 'btn-morado' : 'btn-gris'}`;
+  }
+
+  renderizarGraficaDetalleSeccion(datos);
+}
+
+function renderizarGraficaDetalleSeccion(datos) {
+  const sinVotosEl = document.getElementById('det-sec-sin-votos');
+  const canvasWrap = document.getElementById('det-sec-canvas-wrap');
+  const canvas = document.getElementById('grafica-detalle-seccion');
+  if (!canvas || !sinVotosEl || !canvasWrap) return;
+
+  if (chartDetalleSeccion) {
+    chartDetalleSeccion.destroy();
+    chartDetalleSeccion = null;
+  }
+
+  if (datos.totalGlobal === 0) {
+    sinVotosEl.classList.remove('oculto');
+    canvasWrap.classList.add('oculto');
+    return;
+  }
+
+  sinVotosEl.classList.add('oculto');
+  canvasWrap.classList.remove('oculto');
+
+  if (typeof window.Chart === 'undefined') {
+    sinVotosEl.textContent = 'La librería de gráficas aún está cargando. Intenta de nuevo en un segundo.';
+    sinVotosEl.classList.remove('oculto');
+    canvasWrap.classList.add('oculto');
+    return;
+  }
+
+  const etiquetas = ['Votos Nuestros', 'Votos Externos'];
+  const valores = [datos.propiosAsis, datos.externosAsis];
+  const coloresFondo = ['rgba(107, 33, 168, 0.85)', 'rgba(234, 88, 12, 0.85)'];
+  const coloresBorde = ['#581c87', '#c2410c'];
+
+  const ctx = canvas.getContext('2d');
+  chartDetalleSeccion = new window.Chart(ctx, {
+    type: tipoGraficaSeccion,
+    data: {
+      labels: etiquetas,
+      datasets: [
+        {
+          label: `Votos Sección ${datos.seccion}`,
+          data: valores,
+          backgroundColor: coloresFondo,
+          borderColor: coloresBorde,
+          borderWidth: 2,
+          borderRadius: tipoGraficaSeccion === 'bar' ? 8 : 0,
+          maxBarThickness: 84
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          display: tipoGraficaSeccion === 'doughnut',
+          position: 'bottom',
+          labels: {
+            font: { size: 12, weight: 'bold' },
+            color: '#374151',
+            padding: 16
+          }
+        },
+        tooltip: {
+          callbacks: {
+            label: (context) => {
+              const val = Number(context.raw || 0);
+              const pct = datos.totalGlobal > 0 ? ((val / datos.totalGlobal) * 100).toFixed(1) : '0.0';
+              return ` ${context.label}: ${val} voto${val === 1 ? '' : 's'} (${pct}%)`;
+            }
+          }
+        }
+      },
+      scales: tipoGraficaSeccion === 'bar'
+        ? {
+            y: {
+              beginAtZero: true,
+              ticks: {
+                precision: 0,
+                color: '#4b5563'
+              },
+              grid: {
+                color: 'rgba(107, 33, 168, 0.08)'
+              }
+            },
+            x: {
+              ticks: {
+                color: '#1f2937',
+                font: { weight: 'bold', size: 12 }
+              },
+              grid: {
+                display: false
+              }
+            }
+          }
+        : undefined
+    }
+  });
 }
 
 function exportarExcelAvances() {
@@ -1867,7 +2053,6 @@ function renderizarPaseLista() {
 
   if (thead) {
     if (soloBasicoPaseLista) {
-      // Vista mínima exclusiva para usuario pase_lista: solo Nombre y Confirmación
       thead.innerHTML = `
         <tr>
           <th>Nombre Completo</th>

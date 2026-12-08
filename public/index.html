@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <input type="file" id="input-foto-ine" accept="image/*" capture="environment" class="oculto" />
@@ -53,6 +54,61 @@
         </div>
         <button type="submit" class="btn btn-morado btn-bloque">Guardar Contraseña</button>
       </form>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MODAL DETALLE Y GRÁFICA POR SECCIÓN
+       ========================================== -->
+  <div id="modal-detalle-seccion" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarDetalleSeccion()">
+    <div class="modal-card" style="max-width:720px; width:95%; max-height:92vh; overflow-y:auto;">
+      <div class="card-header-flex" style="margin-bottom:12px;">
+        <div>
+          <h3 id="det-sec-titulo" style="margin:0; color:var(--morado-oscuro);">Sección 0000</h3>
+          <small id="det-sec-subtitulo" style="color:#6b7280; font-size:0.84rem;">Jefe de Sección: Sin asignar · Promotores: 0</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-gris" onclick="cerrarDetalleSeccion()" title="Cerrar">✕ Cerrar</button>
+      </div>
+
+      <div class="grid-kpi" style="margin-bottom:14px;">
+        <div class="kpi-card">
+          <span class="kpi-label">Global de la Sección</span>
+          <span id="det-sec-global" class="kpi-valor verde">0</span>
+          <small style="color:#6b7280; font-size:0.76rem;">Total votantes</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Efectividad de Sección</span>
+          <span id="det-sec-efectividad" class="kpi-valor">0.0%</span>
+          <div class="progreso-wrap"><div id="det-sec-barra" class="progreso-barra verde" style="width:0%;"></div></div>
+          <small id="det-sec-padron" style="color:#6b7280; font-size:0.76rem;">0 de 0 en padrón</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Votos Nuestros</span>
+          <span id="det-sec-propios" class="kpi-valor" style="color:var(--morado-principal);">0</span>
+          <small id="det-sec-propios-pct" style="color:#6b7280; font-size:0.76rem;">0.0% del global</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Votos Externos</span>
+          <span id="det-sec-externos" class="kpi-valor" style="color:#ea580c;">0</span>
+          <small id="det-sec-externos-pct" style="color:#6b7280; font-size:0.76rem;">0.0% del global</small>
+        </div>
+      </div>
+
+      <div style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:12px; padding:14px;">
+        <div class="card-header-flex" style="margin-bottom:10px;">
+          <strong style="color:var(--morado-oscuro); font-size:0.94rem;">Comparativa: Votos Nuestros vs. Externos</strong>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btn-graf-bar" class="btn btn-sm btn-morado" onclick="cambiarTipoGraficaSeccion('bar')">📊 Barras</button>
+            <button type="button" id="btn-graf-doughnut" class="btn btn-sm btn-gris" onclick="cambiarTipoGraficaSeccion('doughnut')">🍩 Pastel</button>
+          </div>
+        </div>
+        <div id="det-sec-sin-votos" class="oculto" style="text-align:center; padding:26px 12px; color:#6b7280; font-size:0.9rem;">
+          Aún no hay votos confirmados (ni nuestros ni externos) en esta sección.
+        </div>
+        <div id="det-sec-canvas-wrap" style="position:relative; height:270px; width:100%;">
+          <canvas id="grafica-detalle-seccion"></canvas>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -150,7 +206,7 @@
 
         <div class="card">
           <div class="card-header-flex">
-            <h3>Desglose por Sección (60 Secciones · Propios vs. Externos)</h3>
+            <h3>Desglose por Sección (60 Secciones · Clic en una sección para ver gráfica)</h3>
             <div class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelAvances()">📥 Exportar Excel</button>
               <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFAvances()">📄 Exportar PDF</button>
