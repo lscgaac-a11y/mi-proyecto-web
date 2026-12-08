@@ -12,6 +12,8 @@ const RUTAS_CUNDUACAN = Array.from({ length: 37 }, (_, i) => i + 1);
 const META_SIMPATIZANTES_PROMOTOR = 15;
 const REGISTROS_POR_PAGINA = 30;
 
+const REGEX_ACENTOS = /[áéíóúüÁÉÍÓÚÜàèìòùÀÈÌÒÙâêîôûÂÊÎÔÛäëïöüÄËÏÖÜ]/;
+
 const DECLARACION_COMPROMISO_DEFAULT =
 `Por medio de la presente cédula, manifiesto mi voluntad libre y consciente de integrarme como participante activo en las tareas de organización, promoción y movilización ciudadana dentro de Movimiento Ciudadano, bajo los siguientes compromisos:
 - Conducirme con respeto, civilidad, honestidad y apego a los principios democráticos y documentos básicos de Movimiento Ciudadano.
@@ -63,6 +65,53 @@ function esCapturista() {
 
 function esPaseLista() {
   return usuarioActual && usuarioActual.rol === 'pase_lista';
+}
+
+function tieneAcentos(txt) {
+  return REGEX_ACENTOS.test(String(txt || ''));
+}
+
+function quitarAcentosPreservandoEnie(txt) {
+  return String(txt || '')
+    .replace(/ñ/g, '__enie_min__')
+    .replace(/Ñ/g, '__ENIE_MAY__')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/__enie_min__/g, 'ñ')
+    .replace(/__ENIE_MAY__/g, 'Ñ');
+}
+
+function configurarBloqueoAcentosNombres() {
+  const idsCamposNombre = [
+    'pl-ext-nombre',
+    'simp-nombre',
+    'prom-nombre',
+    'est-apellido-paterno',
+    'est-apellido-materno',
+    'est-nombres'
+  ];
+
+  idsCamposNombre.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    el.addEventListener('input', () => {
+      if (tieneAcentos(el.value)) {
+        const pos = el.selectionStart;
+        el.value = quitarAcentosPreservandoEnie(el.value);
+        if (typeof pos === 'number') {
+          el.setSelectionRange(pos, pos);
+        }
+        if (id === 'pl-ext-nombre') {
+          mostrarEstadoINE(
+            'votoExterno',
+            'Los acentos fueron removidos automáticamente (en la credencial INE los nombres y apellidos no llevan acento).',
+            'alerta'
+          );
+        }
+      }
+    });
+  });
 }
 
 function obtenerPrefijoFolioRol(rol) {
@@ -515,6 +564,7 @@ document.addEventListener('DOMContentLoaded', () => {
   configurarEventosFormularios();
   configurarListenerCamaraINE();
   configurarProteccionAutofillEstructura();
+  configurarBloqueoAcentosNombres();
   actualizarVistaPreviaLogos();
 
   const guardado = localStorage.getItem('usuario_territorial');
@@ -822,7 +872,7 @@ function configurarListenerCamaraINE() {
         es_seccion_cunduacan
       } = data.datos;
 
-      const nombreCompleto = `${apellidos || ''} ${nombres || ''}`.trim();
+      const nombreCompleto = quitarAcentosPreservandoEnie(`${apellidos || ''} ${nombres || ''}`).trim();
 
       if (destino === 'simpatizante') {
         desbloquearCamposINE(['simp-nombre', 'simp-curp', 'simp-clave-elector', 'simp-seccion', 'simp-localidad']);
@@ -837,10 +887,11 @@ function configurarListenerCamaraINE() {
         asignarValor('prom-seccion', seccion, true);
         asignarValor('prom-localidad', localidad, true);
       } else if (destino === 'estructura') {
-        let pat = apellido_paterno || '';
-        let mat = apellido_materno || '';
+        let pat = quitarAcentosPreservandoEnie(apellido_paterno || '');
+        let mat = quitarAcentosPreservandoEnie(apellido_materno || '');
+        const nomSinAcento = quitarAcentosPreservandoEnie(nombres || '');
         if (!pat && apellidos) {
-          const partes = apellidos.split(/\s+/);
+          const partes = quitarAcentosPreservandoEnie(apellidos).split(/\s+/);
           pat = partes[0] || '';
           mat = partes.slice(1).join(' ');
         }
@@ -854,7 +905,7 @@ function configurarListenerCamaraINE() {
 
         asignarValor('est-apellido-paterno', pat);
         asignarValor('est-apellido-materno', mat);
-        asignarValor('est-nombres', nombres);
+        asignarValor('est-nombres', nomSinAcento);
         asignarValor('est-fecha-nacimiento', fecha_nacimiento);
         asignarValor('est-curp', curp);
         asignarValor('est-clave-elector', clave_elector);
@@ -866,7 +917,7 @@ function configurarListenerCamaraINE() {
         snapshotEscaneoEstructura = {
           apellido_paterno: pat,
           apellido_materno: mat,
-          nombres: nombres || '',
+          nombres: nomSinAcento,
           curp: curp || '',
           clave_elector: clave_elector || ''
         };
@@ -981,8 +1032,11 @@ function iniciarSesionUI() {
   const cardTablaSimp = document.getElementById('card-tabla-simpatizantes');
   const cardTablaProm = document.getElementById('card-tabla-promotores');
   const btnImprimir = document.getElementById('btn-topbar-imprimir');
+  const plKpiGrid = document.getElementById('pl-kpi-grid');
+  const plAccionesExport = document.getElementById('pl-acciones-export');
   const plFiltroSeccion = document.getElementById('pl-filtro-seccion');
-  const secPaseLista = document.getElementById('sec-pase-lista');
+  const plFiltroOrigen = document.getElementById('pl-filtro-origen');
+  const plFiltroEstado = document.getElementById('pl-filtro-estado');
   const grupoExtSec = document.getElementById('grupo-pl-ext-seccion');
   const inputExtSec = document.getElementById('pl-ext-seccion');
 
@@ -990,18 +1044,16 @@ function iniciarSesionUI() {
   if (cardTablaSimp) cardTablaSimp.classList.remove('oculto');
   if (cardTablaProm) cardTablaProm.classList.remove('oculto');
   if (btnImprimir) btnImprimir.classList.remove('oculto');
-  if (grupoExtSec) grupoExtSec.classList.remove('oculto');
-  if (inputExtSec) inputExtSec.required = true;
-
-  if (secPaseLista) {
-    secPaseLista.querySelectorAll('.acciones-excel').forEach(el => {
-      el.classList.remove('oculto');
-    });
-  }
+  if (plKpiGrid) plKpiGrid.classList.remove('oculto');
+  if (plAccionesExport) plAccionesExport.classList.remove('oculto');
   if (plFiltroSeccion) {
     plFiltroSeccion.classList.remove('oculto');
     plFiltroSeccion.value = '';
   }
+  if (plFiltroOrigen) plFiltroOrigen.classList.remove('oculto');
+  if (plFiltroEstado) plFiltroEstado.classList.remove('oculto');
+  if (grupoExtSec) grupoExtSec.classList.remove('oculto');
+  if (inputExtSec) inputExtSec.required = true;
 
   const menuUsuarios = document.getElementById('menu-usuarios');
   if (!esSuperUsuario()) {
@@ -1013,16 +1065,16 @@ function iniciarSesionUI() {
     document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
       if (btn.dataset.vista !== 'sec-pase-lista') btn.classList.add('oculto');
     });
+    // Ocultar toda la información de conteos, exportaciones y filtros extra; dejar solo búsqueda y registro de externo
+    if (plKpiGrid) plKpiGrid.classList.add('oculto');
+    if (plAccionesExport) plAccionesExport.classList.add('oculto');
     if (plFiltroSeccion) plFiltroSeccion.classList.add('oculto');
+    if (plFiltroOrigen) plFiltroOrigen.classList.add('oculto');
+    if (plFiltroEstado) plFiltroEstado.classList.add('oculto');
     if (btnImprimir) btnImprimir.classList.add('oculto');
     if (grupoExtSec) grupoExtSec.classList.add('oculto');
     if (inputExtSec) inputExtSec.required = false;
 
-    if (secPaseLista) {
-      secPaseLista.querySelectorAll('.acciones-excel').forEach(el => {
-        el.classList.add('oculto');
-      });
-    }
     cargarSimpatizantes();
     navegarA('sec-pase-lista', `Pase de Lista · Sección ${usuarioActual.seccion_asignada || ''}`);
   } else if (esCapturista()) {
@@ -1703,9 +1755,23 @@ async function registrarVotoExternoRapido(e) {
   const inputSeccion = document.getElementById('pl-ext-seccion');
   const btnGuardar = document.getElementById('btn-guardar-voto-externo');
 
-  const nombre = String(inputNombre?.value || '').trim();
-  if (!nombre) return;
+  const nombreCrudo = String(inputNombre?.value || '').trim();
+  if (!nombreCrudo) return;
 
+  if (tieneAcentos(nombreCrudo)) {
+    mostrarEstadoINE(
+      'votoExterno',
+      'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE). Escríbelo sin acentos.',
+      'error'
+    );
+    if (inputNombre) {
+      inputNombre.value = quitarAcentosPreservandoEnie(nombreCrudo);
+      inputNombre.focus();
+    }
+    return;
+  }
+
+  const nombre = quitarAcentosPreservandoEnie(nombreCrudo).trim();
   const seccion = esPaseLista()
     ? String(usuarioActual?.seccion_asignada || '').trim()
     : String(inputSeccion?.value || '').trim();
@@ -1747,7 +1813,7 @@ async function registrarVotoExternoRapido(e) {
     if (inputNombre) inputNombre.value = '';
     mostrarEstadoINE(
       'votoExterno',
-      `✓ Voto externo registrado: ${data.registro?.nombre || nombre.toUpperCase()} (Sección ${data.registro?.seccion || seccion}).`,
+      `✓ Voto externo registrado: ${data.registro?.nombre || nombre.toUpperCase()}.`,
       'ok'
     );
 
@@ -1763,24 +1829,28 @@ async function registrarVotoExternoRapido(e) {
 
 function obtenerPaseListaFiltrado() {
   const fSec = (document.getElementById('pl-filtro-seccion')?.value || '').trim();
-  const fNom = (document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
+  const fNom = quitarAcentosPreservandoEnie(document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
   const fOrig = document.getElementById('pl-filtro-origen')?.value || 'todos';
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
 
   return cacheSimpatizantes.filter(s => {
-    if (esPaseLista() && usuarioActual.seccion_asignada) {
-      if (String(s.seccion) !== String(usuarioActual.seccion_asignada)) return false;
-    } else if (fSec && !String(s.seccion).includes(fSec)) {
-      return false;
+    if (esPaseLista()) {
+      if (usuarioActual.seccion_asignada && String(s.seccion) !== String(usuarioActual.seccion_asignada)) {
+        return false;
+      }
+      if (fNom && !String(s.nombre || '').toUpperCase().includes(fNom)) {
+        return false;
+      }
+      return true;
     }
+
+    if (fSec && !String(s.seccion).includes(fSec)) return false;
     if (fOrig === 'propios' && s.es_externo) return false;
     if (fOrig === 'externos' && !s.es_externo) return false;
     if (fEst === 'si' && !s.asistio) return false;
     if (fEst === 'no' && s.asistio) return false;
     if (fNom) {
-      const textoBusqueda = esPaseLista()
-        ? `${s.nombre}`
-        : `${s.nombre} ${s.localidad || ''}`;
+      const textoBusqueda = `${s.nombre} ${s.localidad || ''}`;
       if (!textoBusqueda.toUpperCase().includes(fNom)) return false;
     }
     return true;
@@ -1797,11 +1867,10 @@ function renderizarPaseLista() {
 
   if (thead) {
     if (soloBasicoPaseLista) {
+      // Vista mínima exclusiva para usuario pase_lista: solo Nombre y Confirmación
       thead.innerHTML = `
         <tr>
           <th>Nombre Completo</th>
-          <th>Sección</th>
-          <th>Origen</th>
           <th>Confirmación</th>
         </tr>
       `;
@@ -1821,6 +1890,26 @@ function renderizarPaseLista() {
   }
 
   const filtrados = obtenerPaseListaFiltrado();
+
+  if (soloBasicoPaseLista) {
+    const fNom = quitarAcentosPreservandoEnie(document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
+    const secFija = String(usuarioActual.seccion_asignada || '');
+    const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}`);
+
+    tbody.innerHTML = meta.itemsPagina.map(s => `
+      <tr>
+        <td class="celda-nombre-pl"><strong>${s.nombre}</strong></td>
+        <td>
+          ${s.asistio
+            ? '<button type="button" class="btn btn-sm btn-gris" disabled style="opacity:0.78; cursor:not-allowed;">🔒 Confirmado</button>'
+            : `<button type="button" class="btn btn-sm btn-verde" onclick="toggleAsistencia(${s.id}, true)">✓ Confirmar</button>`}
+        </td>
+      </tr>
+    `).join('');
+    renderizarPaginacion('paseLista', tbody, meta);
+    return;
+  }
+
   const propios = filtrados.filter(s => !s.es_externo);
   const externos = filtrados.filter(s => Boolean(s.es_externo));
 
@@ -1839,32 +1928,10 @@ function renderizarPaseLista() {
   if (plPendEl) plPendEl.textContent = pendientesPropios;
 
   const fSec = (document.getElementById('pl-filtro-seccion')?.value || '').trim();
-  const fNom = (document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
+  const fNom = quitarAcentosPreservandoEnie(document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
   const fOrig = document.getElementById('pl-filtro-origen')?.value || 'todos';
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
-  const secFija = soloBasicoPaseLista ? String(usuarioActual.seccion_asignada || '') : fSec;
-  const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}|${fOrig}|${fEst}`);
-
-  if (soloBasicoPaseLista) {
-    tbody.innerHTML = meta.itemsPagina.map(s => `
-      <tr>
-        <td class="celda-nombre-pl"><strong>${s.nombre}</strong></td>
-        <td><span class="badge badge-morado">${s.seccion}</span></td>
-        <td>
-          ${s.es_externo
-            ? '<span class="badge badge-ambar">Externo</span>'
-            : '<span class="badge badge-verde">Nuestro</span>'}
-        </td>
-        <td>
-          ${s.asistio
-            ? '<button type="button" class="btn btn-sm btn-gris" disabled style="opacity:0.78; cursor:not-allowed;">🔒 Confirmado</button>'
-            : `<button type="button" class="btn btn-sm btn-verde" onclick="toggleAsistencia(${s.id}, true)">✓ Confirmar</button>`}
-        </td>
-      </tr>
-    `).join('');
-    renderizarPaginacion('paseLista', tbody, meta);
-    return;
-  }
+  const meta = paginarLista('paseLista', filtrados, `${fSec}|${fNom}|${fOrig}|${fEst}`);
 
   tbody.innerHTML = meta.itemsPagina.map(s => `
     <tr>
@@ -1935,9 +2002,15 @@ function exportarPDFPaseLista() {
 
 async function guardarSimpatizante(e) {
   e.preventDefault();
+  const nombreVal = document.getElementById('simp-nombre').value;
+  if (tieneAcentos(nombreVal)) {
+    alert('No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).');
+    return;
+  }
+
   const id = document.getElementById('simp-id').value;
   const payload = {
-    nombre: document.getElementById('simp-nombre').value,
+    nombre: quitarAcentosPreservandoEnie(nombreVal),
     curp: document.getElementById('simp-curp').value,
     clave_elector: document.getElementById('simp-clave-elector').value,
     telefono: document.getElementById('simp-telefono').value,
@@ -1964,7 +2037,8 @@ async function guardarSimpatizante(e) {
       if (esSuperUsuario()) await cargarAvances();
     }
   } else {
-    alert('Error al guardar simpatizante.');
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || 'Error al guardar simpatizante.');
   }
 }
 
@@ -2200,9 +2274,15 @@ function renderizarPromotores() {
 
 async function guardarPromotor(e) {
   e.preventDefault();
+  const nombreVal = document.getElementById('prom-nombre').value;
+  if (tieneAcentos(nombreVal)) {
+    alert('No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).');
+    return;
+  }
+
   const id = document.getElementById('prom-id').value;
   const payload = {
-    nombre: document.getElementById('prom-nombre').value,
+    nombre: quitarAcentosPreservandoEnie(nombreVal),
     telefono: document.getElementById('prom-telefono').value,
     seccion: document.getElementById('prom-seccion').value,
     localidad: document.getElementById('prom-localidad').value
@@ -2226,7 +2306,8 @@ async function guardarPromotor(e) {
       renderizarAvances();
     }
   } else {
-    alert('Error al guardar promotor.');
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || 'Error al guardar promotor.');
   }
 }
 
@@ -3603,9 +3684,18 @@ async function enviarRegistroEstructura() {
     }
   }
 
-  const apPaterno = snapshotEscaneoEstructura?.apellido_paterno || document.getElementById('est-apellido-paterno').value;
-  const apMaterno = snapshotEscaneoEstructura?.apellido_materno || document.getElementById('est-apellido-materno').value;
-  const nombres = snapshotEscaneoEstructura?.nombres || document.getElementById('est-nombres').value;
+  const apPaternoRaw = snapshotEscaneoEstructura?.apellido_paterno || document.getElementById('est-apellido-paterno').value;
+  const apMaternoRaw = snapshotEscaneoEstructura?.apellido_materno || document.getElementById('est-apellido-materno').value;
+  const nombresRaw = snapshotEscaneoEstructura?.nombres || document.getElementById('est-nombres').value;
+
+  if (tieneAcentos(apPaternoRaw) || tieneAcentos(apMaternoRaw) || tieneAcentos(nombresRaw)) {
+    alert('No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).');
+    return null;
+  }
+
+  const apPaterno = quitarAcentosPreservandoEnie(apPaternoRaw);
+  const apMaterno = quitarAcentosPreservandoEnie(apMaternoRaw);
+  const nombres = quitarAcentosPreservandoEnie(nombresRaw);
   const curp = snapshotEscaneoEstructura?.curp || document.getElementById('est-curp').value;
   const claveElector = snapshotEscaneoEstructura?.clave_elector || document.getElementById('est-clave-elector').value;
 

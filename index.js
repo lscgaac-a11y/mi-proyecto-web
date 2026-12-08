@@ -37,8 +37,24 @@ const SECCIONES_CUNDUACAN = new Set([
   '1203'
 ]);
 
+const REGEX_ACENTOS = /[áéíóúüÁÉÍÓÚÜàèìòùÀÈÌÒÙâêîôûÂÊÎÔÛäëïöüÄËÏÖÜ]/;
+
+function tieneAcentos(txt) {
+  return REGEX_ACENTOS.test(String(txt || ''));
+}
+
+function quitarAcentosPreservandoEnie(txt) {
+  return String(txt || '')
+    .replace(/ñ/g, '__enie_min__')
+    .replace(/Ñ/g, '__ENIE_MAY__')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/__enie_min__/g, 'ñ')
+    .replace(/__ENIE_MAY__/g, 'Ñ');
+}
+
 function normalizarTexto(txt) {
-  return String(txt || '').trim().toUpperCase();
+  return quitarAcentosPreservandoEnie(txt).trim().toUpperCase();
 }
 
 function normalizarCorreo(txt) {
@@ -211,7 +227,6 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
   const rolTexto = normalizarTexto(regEst.rol || 'ESTRUCTURA');
   const referencia = `ESTRUCTURA · ${rolTexto}`;
 
-  // 1. Buscar si ya existe un simpatizante vinculado a este estructura_id
   const porEstId = await pool.query(
     'SELECT id FROM simpatizantes WHERE estructura_id = $1 LIMIT 1',
     [regEst.id]
@@ -234,7 +249,6 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
     return;
   }
 
-  // 2. Evitar duplicado si ya estaba capturado manualmente en simpatizantes (por CURP o por nombre + sección)
   let existente = null;
   if (curp && curp.length >= 10) {
     const porCurp = await pool.query(
@@ -268,7 +282,6 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
     return;
   }
 
-  // 3. Insertar como simpatizante propio vinculado a la estructura
   await pool.query(
     `INSERT INTO simpatizantes (
       nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id
@@ -285,9 +298,7 @@ async function sincronizarTodaEstructuraASimpatizantes() {
 }
 
 function limpiarDireccionINE(dir) {
-  let texto = normalizarTexto(dir)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  let texto = normalizarTexto(dir);
 
   texto = texto
     .replace(/\bC\.?\s*P\.?\s*\d{5}\b/g, ' ')
@@ -441,7 +452,6 @@ async function inicializarBD() {
     ON CONFLICT (usuario) DO NOTHING;
   `);
 
-  // Cargar automáticamente a simpatizantes todas las personas registradas en estructura principal
   await sincronizarTodaEstructuraASimpatizantes();
 }
 
@@ -756,7 +766,7 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
     const soloBasico = String(req.query.basico || '') === '1';
 
     const consulta = soloBasico
-      ? 'SELECT id, nombre, seccion, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
+      ? 'SELECT id, nombre, seccion, asistio FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
       : 'SELECT * FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC';
 
     const result = await pool.query(consulta, [sec]);
@@ -767,15 +777,23 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
   }
 });
 
-// Registro rápido de Voto Externo (Día de la Elección: solo Nombre y Sección)
+// Registro rápido de Voto Externo (Día de la Elección: solo Nombre sin acentos)
 app.post('/api/simpatizantes/externo', async (req, res) => {
   try {
     const { nombre, seccion, rol, seccion_asignada } = req.body;
-    const nombreNorm = normalizarTexto(nombre);
-    if (!nombreNorm || nombreNorm.length < 3) {
+    const nombreCrudo = String(nombre || '').trim();
+
+    if (!nombreCrudo || nombreCrudo.length < 3) {
       return res.status(400).json({ error: 'Escribe el nombre completo del votante externo.' });
     }
 
+    if (tieneAcentos(nombreCrudo)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE). Escríbelo sin acentos.'
+      });
+    }
+
+    const nombreNorm = normalizarTexto(nombreCrudo);
     const secFinal = rol === 'pase_lista'
       ? normalizarSeccion(seccion_asignada)
       : normalizarSeccion(seccion);
@@ -784,18 +802,17 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
       return res.status(400).json({ error: 'Selecciona una sección electoral válida de Cunduacán.' });
     }
 
-    // Verificar que la persona no esté ya en nuestras listas ni registrada previamente como externo en esa sección
-    const dupCheck = await pool.query(
-      'SELECT id, nombre, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1 AND nombre = $2 LIMIT 1',
-      [secFinal, nombreNorm]
+    const existentesSec = await pool.query(
+      'SELECT id, nombre, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1',
+      [secFinal]
     );
 
-    if (dupCheck.rows.length > 0) {
-      const regDup = dupCheck.rows[0];
+    const regDup = existentesSec.rows.find(r => normalizarTexto(r.nombre) === nombreNorm);
+    if (regDup) {
       if (!regDup.es_externo) {
         return res.status(409).json({
           yaEnLista: true,
-          error: `"${nombreNorm}" YA está en nuestras listas de la Sección ${secFinal}. Búscalo en el listado para confirmar su asistencia como voto nuestro.`
+          error: `"${nombreNorm}" YA está en nuestras listas de la Sección ${secFinal}. Búscalo en el listado para confirmar su asistencia.`
         });
       }
       return res.status(409).json({
@@ -821,6 +838,12 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
 app.post('/api/simpatizantes', async (req, res) => {
   try {
     const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, es_externo, asistio } = req.body;
+    if (tieneAcentos(nombre)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
+
     const esExt = Boolean(es_externo);
     const asisFinal = esExt ? true : Boolean(asistio);
     const refFinal = esExt ? 'VOTO EXTERNO (JORNADA)' : normalizarTexto(referencia);
@@ -849,6 +872,12 @@ app.post('/api/simpatizantes', async (req, res) => {
 app.patch('/api/simpatizantes/:id/editar', async (req, res) => {
   try {
     const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia } = req.body;
+    if (tieneAcentos(nombre)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
+
     await pool.query(
       'UPDATE simpatizantes SET nombre = $1, curp = $2, clave_elector = $3, telefono = $4, seccion = $5, localidad = $6, referencia = $7 WHERE id = $8',
       [
@@ -950,6 +979,12 @@ app.get('/api/promotores', async (_req, res) => {
 app.post('/api/promotores', async (req, res) => {
   try {
     const { nombre, telefono, seccion, localidad } = req.body;
+    if (tieneAcentos(nombre)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
+
     await pool.query(
       'INSERT INTO promotores (nombre, telefono, seccion, localidad) VALUES ($1, $2, $3, $4)',
       [
@@ -969,6 +1004,12 @@ app.post('/api/promotores', async (req, res) => {
 app.patch('/api/promotores/:id/editar', async (req, res) => {
   try {
     const { nombre, telefono, seccion, localidad } = req.body;
+    if (tieneAcentos(nombre)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
+
     await pool.query(
       'UPDATE promotores SET nombre = $1, telefono = $2, seccion = $3, localidad = $4 WHERE id = $5',
       [
@@ -1192,6 +1233,12 @@ app.post('/api/estructura', async (req, res) => {
       codigo_postal
     } = req.body;
 
+    if (tieneAcentos(apellido_paterno) || tieneAcentos(apellido_materno) || tieneAcentos(nombres)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
+
     const apPaterno = normalizarTexto(apellido_paterno);
     const apMaterno = normalizarTexto(apellido_materno);
     const apellidosComp = `${apPaterno} ${apMaterno}`.trim();
@@ -1289,6 +1336,12 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
       municipio,
       codigo_postal
     } = req.body;
+
+    if (tieneAcentos(apellido_paterno) || tieneAcentos(apellido_materno) || tieneAcentos(nombres)) {
+      return res.status(400).json({
+        error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
+      });
+    }
 
     const apPaterno = normalizarTexto(apellido_paterno);
     const apMaterno = normalizarTexto(apellido_materno);

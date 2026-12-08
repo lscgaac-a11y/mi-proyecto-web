@@ -107,7 +107,7 @@
 
     <main class="main-content">
       <header class="topbar">
-        <button type="button" class="btn-hamburguesa no-print" onclick="abrirSidebarMovil()">☰</button>
+        <button type="button" id="btn-topbar-hamburguesa" class="btn-hamburguesa no-print" onclick="abrirSidebarMovil()">☰</button>
         <h2 id="titulo-vista-actual">Avances y Resumen General</h2>
         <button type="button" id="btn-topbar-imprimir" class="btn btn-sm btn-morado no-print" onclick="window.print()">🖨️ Imprimir</button>
       </header>
@@ -264,7 +264,7 @@
           <form id="form-simpatizante" class="form-grid" autocomplete="off">
             <input type="hidden" id="simp-id" />
             <div class="campo">
-              <label for="simp-nombre">Nombre Completo (Apellidos y Nombres) *</label>
+              <label for="simp-nombre">Nombre Completo (Apellidos y Nombres, sin acentos) *</label>
               <input type="text" id="simp-nombre" required autocomplete="off" placeholder="EJ. PEREZ LOPEZ JUAN" />
             </div>
             <div class="campo">
@@ -353,7 +353,7 @@
            3. PASE DE LISTA Y REGISTRO RÁPIDO DE VOTO EXTERNO
            ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
-        <div class="grid-kpi">
+        <div id="pl-kpi-grid" class="grid-kpi">
           <div class="kpi-card">
             <span class="kpi-label">Total Votantes (Global)</span>
             <span id="pl-global" class="kpi-valor verde">0</span>
@@ -372,17 +372,17 @@
           </div>
         </div>
 
-        <!-- CAPTURA RÁPIDA DE VOTO EXTERNO (SOLO NOMBRE) -->
-        <div class="card no-print" style="border-left: 4px solid #ea580c;">
+        <!-- CAPTURA RÁPIDA DE VOTO EXTERNO (SOLO NOMBRE SIN ACENTOS) -->
+        <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
           <div class="card-header-flex" style="margin-bottom:8px;">
-            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo (Persona no incluida en lista)</h3>
+            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
           </div>
-          <p style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
-            Si el votante no aparece en el listado de abajo, escribe su nombre completo para contabilizarlo como <strong>voto externo</strong>.
+          <p id="pl-ext-instruccion" style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
+            Si la persona no aparece en la búsqueda de abajo, escribe su nombre completo <strong>sin acentos</strong> (igual que en la credencial INE) para registrarla.
           </p>
           <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
             <div class="campo" style="grid-column: span 2;">
-              <label for="pl-ext-nombre">Nombre Completo del Votante Externo *</label>
+              <label for="pl-ext-nombre">Nombre Completo (Sin acentos) *</label>
               <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
             </div>
             <div id="grupo-pl-ext-seccion" class="campo">
@@ -390,16 +390,16 @@
               <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
             </div>
             <div class="campo-acciones">
-              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Voto Externo</button>
+              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Externo</button>
             </div>
           </form>
           <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
         <div class="card">
-          <div class="card-header-flex">
-            <h3>Verificación de Asistencia</h3>
-            <div class="acciones-excel no-print">
+          <div id="pl-header-tabla" class="card-header-flex">
+            <h3 id="pl-titulo-tabla">Buscar en Lista</h3>
+            <div id="pl-acciones-export" class="acciones-excel no-print">
               <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelPaseLista()">📥 Exportar Excel</button>
               <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFPaseLista()">📄 Exportar PDF</button>
             </div>
@@ -407,7 +407,7 @@
 
           <div class="filtros-bar no-print">
             <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
-            <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre..." oninput="renderizarPaseLista()" />
+            <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre (sin acentos)..." oninput="renderizarPaseLista()" />
             <select id="pl-filtro-origen" onchange="renderizarPaseLista()">
               <option value="todos">Todos (Nuestros y Externos)</option>
               <option value="propios">Solo Nuestros (En Lista)</option>
@@ -443,7 +443,7 @@
           <form id="form-promotor" class="form-grid" autocomplete="off">
             <input type="hidden" id="prom-id" />
             <div class="campo">
-              <label for="prom-nombre">Nombre Completo (Apellidos y Nombres) *</label>
+              <label for="prom-nombre">Nombre Completo (Apellidos y Nombres, sin acentos) *</label>
               <input type="text" id="prom-nombre" required autocomplete="off" placeholder="EJ. GOMEZ RUIZ MARIA" />
             </div>
             <div class="campo">
@@ -622,7 +622,7 @@
 
             <!-- 1. DATOS PERSONALES -->
             <div class="campo campo-completo">
-              <strong style="color:var(--morado-oscuro); font-size:0.9rem;">1. Datos Personales</strong>
+              <strong style="color:var(--morado-oscuro); font-size:0.9rem;">1. Datos Personales (Sin acentos, igual que en INE)</strong>
             </div>
             <div class="campo">
               <label for="est-apellido-paterno">Apellido Paterno *</label>
