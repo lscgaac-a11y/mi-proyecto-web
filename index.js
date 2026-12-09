@@ -1,6 +1,7 @@
 try { require('dotenv').config(); } catch (_) {}
 
 const express = require('express');
+const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { GoogleGenAI, Type } = require('@google/genai');
@@ -145,6 +146,40 @@ function parsearDetalleRutasFila(cfg) {
   }));
 }
 
+function extraerSeccionDeFeature(feature) {
+  const props = feature && feature.properties ? feature.properties : {};
+  const entRaw = props.ENTIDAD ?? props.entidad ?? props.CVE_ENT ?? props.cve_ent ?? props.ENT ?? props.ent;
+  if (entRaw !== undefined && entRaw !== null && String(entRaw).trim() !== '') {
+    const entNum = Number(String(entRaw).replace(/\D/g, ''));
+    if (entNum && entNum !== 27) return '';
+  }
+
+  const posiblesClaves = [
+    'SECCION_NORM', 'SECCION', 'seccion', 'Seccion', 'SEC', 'sec',
+    'CVE_SEC', 'cve_sec', 'SECCION_ELECTORAL', 'seccion_electoral',
+    'NUM_SEC', 'num_sec', 'ID_SECCION', 'id_seccion'
+  ];
+  for (const clave of posiblesClaves) {
+    if (props[clave] !== undefined && props[clave] !== null && String(props[clave]).trim() !== '') {
+      const norm = normalizarSeccion(props[clave]);
+      if (norm) return norm;
+    }
+  }
+  return '';
+}
+
+function obtenerPrimerParCoordenadas(coords) {
+  if (!Array.isArray(coords) || coords.length === 0) return null;
+  if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+    return [coords[0], coords[1]];
+  }
+  for (const item of coords) {
+    const par = obtenerPrimerParCoordenadas(item);
+    if (par) return par;
+  }
+  return null;
+}
+
 function validarDisponibilidadEstructuraEnLista(registrosExistentes, { idExcluir, rol, zonaPrincipal, zonasArr, rutaFinal, seccionesArr }) {
   const rolNorm = rol === 'Coordinador de Sección' ? 'Jefe de Sección' : String(rol || '').trim();
   const otros = registrosExistentes.filter(item => !idExcluir || String(item.id) !== String(idExcluir));
@@ -183,7 +218,6 @@ function validarDisponibilidadEstructuraEnLista(registrosExistentes, { idExcluir
     return null;
   }
 
-  // Jefe de Sección
   const seccionesOcupadas = new Set();
   otros.forEach(item => {
     if (item.rol === 'Jefe de Sección' || item.rol === 'Coordinador de Sección') {
@@ -362,8 +396,11 @@ async function inicializarBD() {
       password VARCHAR(100) NOT NULL,
       rol VARCHAR(50) NOT NULL DEFAULT 'capturista',
       seccion_asignada VARCHAR(10),
+      zona_asignada INTEGER,
       requiere_cambio BOOLEAN DEFAULT FALSE
     );
+
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS zona_asignada INTEGER;
 
     CREATE TABLE IF NOT EXISTS simpatizantes (
       id SERIAL PRIMARY KEY,
@@ -439,6 +476,13 @@ async function inicializarBD() {
     );
 
     ALTER TABLE configuracion_zonas ADD COLUMN IF NOT EXISTS detalle_rutas TEXT NOT NULL DEFAULT '[]';
+
+    CREATE TABLE IF NOT EXISTS mapa_cartografia (
+      id INTEGER PRIMARY KEY,
+      geojson TEXT NOT NULL,
+      total_secciones INTEGER DEFAULT 0,
+      actualizado_en TIMESTAMP DEFAULT NOW()
+    );
 
     CREATE INDEX IF NOT EXISTS idx_simp_seccion ON simpatizantes(seccion);
     CREATE INDEX IF NOT EXISTS idx_simp_estructura_id ON simpatizantes(estructura_id);
@@ -618,7 +662,7 @@ app.post('/api/login', async (req, res) => {
   try {
     const { usuario, password } = req.body;
     const result = await pool.query(
-      'SELECT id, usuario, rol, seccion_asignada, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
+      'SELECT id, usuario, rol, seccion_asignada, zona_asignada, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
       [String(usuario || '').trim(), String(password || '')]
     );
     if (result.rows.length === 0) {
@@ -647,7 +691,9 @@ app.patch('/api/usuarios/:id/password', async (req, res) => {
 
 app.get('/api/usuarios', async (_req, res) => {
   try {
-    const result = await pool.query('SELECT id, usuario, password, rol, seccion_asignada FROM usuarios ORDER BY id ASC');
+    const result = await pool.query(
+      'SELECT id, usuario, password, rol, seccion_asignada, zona_asignada FROM usuarios ORDER BY id ASC'
+    );
     res.json(result.rows);
   } catch (err) {
     console.error(err);
@@ -657,21 +703,28 @@ app.get('/api/usuarios', async (_req, res) => {
 
 app.post('/api/usuarios', async (req, res) => {
   try {
-    const { usuario, password, rol, seccion_asignada } = req.body;
-    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista']);
+    const { usuario, password, rol, seccion_asignada, zona_asignada } = req.body;
+    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista', 'coord_zona']);
     const rolFinal = rolesValidos.has(rol) ? rol : 'capturista';
 
     let sec = null;
+    let zonaNum = null;
+
     if (rolFinal === 'pase_lista') {
       sec = normalizarSeccion(seccion_asignada);
       if (!sec || !SECCIONES_CUNDUACAN.has(sec)) {
         return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol Pase de Lista.' });
       }
+    } else if (rolFinal === 'coord_zona') {
+      zonaNum = Number(zona_asignada);
+      if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
+        return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20) para el rol Coordinador de Zona.' });
+      }
     }
 
     await pool.query(
-      'INSERT INTO usuarios (usuario, password, rol, seccion_asignada, requiere_cambio) VALUES ($1, $2, $3, $4, TRUE)',
-      [String(usuario || '').trim(), String(password || ''), rolFinal, sec]
+      'INSERT INTO usuarios (usuario, password, rol, seccion_asignada, zona_asignada, requiere_cambio) VALUES ($1, $2, $3, $4, $5, TRUE)',
+      [String(usuario || '').trim(), String(password || ''), rolFinal, sec, zonaNum]
     );
     res.json({ ok: true });
   } catch (err) {
@@ -682,23 +735,30 @@ app.post('/api/usuarios', async (req, res) => {
 
 app.patch('/api/usuarios/:id/rol', async (req, res) => {
   try {
-    const { rol, seccion_asignada } = req.body;
-    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista']);
+    const { rol, seccion_asignada, zona_asignada } = req.body;
+    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista', 'coord_zona']);
     if (!rolesValidos.has(rol)) {
       return res.status(400).json({ error: 'Rol no válido.' });
     }
 
     let sec = null;
+    let zonaNum = null;
+
     if (rol === 'pase_lista') {
       sec = normalizarSeccion(seccion_asignada);
       if (!sec || !SECCIONES_CUNDUACAN.has(sec)) {
         return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol Pase de Lista.' });
       }
+    } else if (rol === 'coord_zona') {
+      zonaNum = Number(zona_asignada);
+      if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
+        return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20) para el rol Coordinador de Zona.' });
+      }
     }
 
     const result = await pool.query(
-      "UPDATE usuarios SET rol = $1, seccion_asignada = $2 WHERE id = $3 AND usuario <> 'admin'",
-      [rol, sec, req.params.id]
+      "UPDATE usuarios SET rol = $1, seccion_asignada = $2, zona_asignada = $3 WHERE id = $4 AND usuario <> 'admin'",
+      [rol, sec, zonaNum, req.params.id]
     );
 
     if (result.rowCount === 0) {
@@ -719,6 +779,264 @@ app.delete('/api/usuarios/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al eliminar usuario.' });
+  }
+});
+
+// ==========================================
+// VISTA EXCLUSIVA SOLO LECTURA: MI ZONA (COORDINADOR DE ZONA)
+// ==========================================
+app.get('/api/mi-zona/:zona', async (req, res) => {
+  try {
+    const zonaNum = Number(req.params.zona);
+    if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
+      return res.status(400).json({ error: 'Zona inválida (debe ser entre 1 y 20).' });
+    }
+
+    const [cfgRes, estRes] = await Promise.all([
+      pool.query('SELECT * FROM configuracion_zonas WHERE zona = $1', [zonaNum]),
+      pool.query('SELECT * FROM estructura ORDER BY id ASC')
+    ]);
+
+    const cfg = cfgRes.rows[0] || null;
+    const todaEstructura = estRes.rows;
+
+    const coordRegional = todaEstructura.find(
+      e => e.rol === 'Coordinador Regional' && normalizarListaZonas(e.zonas, e.zona).includes(zonaNum)
+    ) || null;
+
+    const coordZona = todaEstructura.find(
+      e => e.rol === 'Coordinador de Zona' && Number(e.zona) === zonaNum
+    ) || null;
+
+    const mapaRutas = new Map();
+    if (cfg) {
+      parsearDetalleRutasFila(cfg).forEach(item => {
+        mapaRutas.set(item.ruta, new Set(item.secciones));
+      });
+    }
+
+    // Incorporar cualquier ruta/sección ya capturada en estructura para esta zona
+    todaEstructura.forEach(e => {
+      if (Number(e.zona) !== zonaNum) return;
+      if (e.rol === 'Coordinador de Ruta' && e.ruta) {
+        const rNum = Number(e.ruta);
+        if (!mapaRutas.has(rNum)) mapaRutas.set(rNum, new Set());
+        String(e.seccion || '').split(',').map(normalizarSeccion).filter(Boolean).forEach(s => {
+          mapaRutas.get(rNum).add(s);
+        });
+      } else if ((e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') && e.ruta) {
+        const rNum = Number(e.ruta);
+        if (!mapaRutas.has(rNum)) mapaRutas.set(rNum, new Set());
+        String(e.seccion || '').split(',').map(normalizarSeccion).filter(Boolean).forEach(s => {
+          mapaRutas.get(rNum).add(s);
+        });
+      }
+    });
+
+    const todasSeccionesSet = new Set();
+    mapaRutas.forEach(setSecs => {
+      setSecs.forEach(s => todasSeccionesSet.add(s));
+    });
+    const todasSecciones = Array.from(todasSeccionesSet).sort();
+
+    let promotoresZona = [];
+    if (todasSecciones.length > 0) {
+      const promRes = await pool.query(
+        'SELECT id, nombre, telefono, seccion, localidad FROM promotores WHERE seccion = ANY($1::text[]) ORDER BY seccion ASC, nombre ASC',
+        [todasSecciones]
+      );
+      promotoresZona = promRes.rows;
+    }
+
+    const promotoresPorSeccion = new Map();
+    promotoresZona.forEach(p => {
+      const sec = normalizarSeccion(p.seccion);
+      if (!promotoresPorSeccion.has(sec)) promotoresPorSeccion.set(sec, []);
+      promotoresPorSeccion.get(sec).push(p);
+    });
+
+    const formatearIntegrante = (reg) => {
+      if (!reg) return null;
+      return {
+        id: reg.id,
+        folio: reg.folio || construirFolioEstructura(reg.rol, reg.id),
+        rol: reg.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : reg.rol,
+        zona: reg.zona,
+        zonas: reg.zonas || String(reg.zona || ''),
+        ruta: reg.ruta || null,
+        seccion: reg.seccion || '',
+        seccion_ine: reg.seccion_ine || '',
+        nombre_completo: `${reg.nombres || ''} ${reg.apellidos || ''}`.trim(),
+        nombres: reg.nombres || '',
+        apellidos: reg.apellidos || '',
+        telefono: reg.telefono || '',
+        correo: reg.correo || '',
+        localidad: reg.localidad || ''
+      };
+    };
+
+    const rutasOrdenadas = Array.from(mapaRutas.keys()).sort((a, b) => a - b);
+    const rutasDetalle = rutasOrdenadas.map(rNum => {
+      const coordRuta = todaEstructura.find(
+        e => e.rol === 'Coordinador de Ruta' && Number(e.ruta) === rNum
+      ) || null;
+
+      const secsArr = Array.from(mapaRutas.get(rNum) || []).sort();
+      const seccionesDetalle = secsArr.map(sec => {
+        const jefe = todaEstructura.find(
+          e => (e.rol === 'Jefe de Sección' || e.rol === 'Coordinador de Sección') &&
+               String(e.seccion || '').split(',').map(normalizarSeccion).includes(sec)
+        ) || null;
+
+        return {
+          seccion: sec,
+          jefe_seccion: formatearIntegrante(jefe),
+          promotores: promotoresPorSeccion.get(sec) || []
+        };
+      });
+
+      return {
+        ruta: rNum,
+        coordinador_ruta: formatearIntegrante(coordRuta),
+        secciones: seccionesDetalle
+      };
+    });
+
+    res.json({
+      zona: zonaNum,
+      configurada: Boolean(cfg) || rutasDetalle.length > 0,
+      coordinador_regional: formatearIntegrante(coordRegional),
+      coordinador_zona: formatearIntegrante(coordZona),
+      rutas: rutasDetalle,
+      todas_secciones: todasSecciones,
+      total_promotores: promotoresZona.length
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar la estructura de la zona.' });
+  }
+});
+
+// ==========================================
+// CARTOGRAFÍA INTERACTIVA GEOJSON (60 SECCIONES DE CUNDUACÁN)
+// ==========================================
+app.get('/api/mapa/geojson', async (_req, res) => {
+  try {
+    const dbRes = await pool.query(
+      'SELECT geojson, total_secciones, actualizado_en FROM mapa_cartografia WHERE id = 1'
+    );
+    if (dbRes.rows.length > 0) {
+      return res.json({
+        ok: true,
+        origen: 'bd',
+        total_secciones: dbRes.rows[0].total_secciones,
+        actualizado_en: dbRes.rows[0].actualizado_en,
+        geojson: JSON.parse(dbRes.rows[0].geojson)
+      });
+    }
+
+    const rutaLocal = path.join(__dirname, 'public', 'mapas', 'cunduacan_secciones.geojson');
+    if (fs.existsSync(rutaLocal)) {
+      const contenido = JSON.parse(fs.readFileSync(rutaLocal, 'utf8'));
+      const total = Array.isArray(contenido.features) ? contenido.features.length : 0;
+      return res.json({
+        ok: true,
+        origen: 'archivo',
+        total_secciones: total,
+        actualizado_en: null,
+        geojson: contenido
+      });
+    }
+
+    return res.json({
+      ok: false,
+      geojson: null,
+      total_secciones: 0,
+      mensaje: 'Aún no se ha cargado la cartografía GeoJSON de las 60 secciones de Cunduacán.'
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al obtener la cartografía GeoJSON.' });
+  }
+});
+
+app.post('/api/mapa/geojson', async (req, res) => {
+  try {
+    const raw = req.body && req.body.geojson ? req.body.geojson : req.body;
+    const objeto = typeof raw === 'string' ? JSON.parse(raw) : raw;
+
+    if (!objeto || objeto.type !== 'FeatureCollection' || !Array.isArray(objeto.features)) {
+      return res.status(400).json({
+        error: 'El archivo debe ser un GeoJSON válido de tipo FeatureCollection.'
+      });
+    }
+
+    const featuresFiltradas = [];
+    const seccionesEncontradas = new Set();
+
+    for (const f of objeto.features) {
+      if (!f || !f.geometry || !f.geometry.coordinates) continue;
+      const sec = extraerSeccionDeFeature(f);
+      if (!sec || !SECCIONES_CUNDUACAN.has(sec)) continue;
+
+      const par = obtenerPrimerParCoordenadas(f.geometry.coordinates);
+      if (par && (Math.abs(par[0]) > 180 || Math.abs(par[1]) > 90)) {
+        return res.status(400).json({
+          error: 'Las coordenadas del archivo no están en formato geográfico WGS84 (EPSG:4326). Reproyéctalo a EPSG:4326 (Lat/Lon) antes de subirlo.'
+        });
+      }
+
+      seccionesEncontradas.add(sec);
+      featuresFiltradas.push({
+        type: 'Feature',
+        properties: {
+          SECCION: sec,
+          NOMBRE: f.properties?.NOMBRE || f.properties?.NOM_LOC || `Sección ${sec}`
+        },
+        geometry: f.geometry
+      });
+    }
+
+    if (featuresFiltradas.length === 0) {
+      return res.status(400).json({
+        error: 'No se encontró ninguna de las 60 secciones electorales de Cunduacán (0609–0667, 1202, 1203) dentro del archivo GeoJSON.'
+      });
+    }
+
+    const geojsonLimpio = {
+      type: 'FeatureCollection',
+      features: featuresFiltradas
+    };
+
+    await pool.query(
+      `INSERT INTO mapa_cartografia (id, geojson, total_secciones, actualizado_en)
+       VALUES (1, $1, $2, NOW())
+       ON CONFLICT (id)
+       DO UPDATE SET
+         geojson = EXCLUDED.geojson,
+         total_secciones = EXCLUDED.total_secciones,
+         actualizado_en = NOW()`,
+      [JSON.stringify(geojsonLimpio), seccionesEncontradas.size]
+    );
+
+    res.json({
+      ok: true,
+      total_secciones: seccionesEncontradas.size,
+      mensaje: `Cartografía guardada correctamente con ${seccionesEncontradas.size} secciones de Cunduacán.`
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ error: 'Error al leer o guardar el archivo GeoJSON. Verifica que el formato JSON sea válido.' });
+  }
+});
+
+app.delete('/api/mapa/geojson', async (_req, res) => {
+  try {
+    await pool.query('DELETE FROM mapa_cartografia WHERE id = 1');
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al eliminar la cartografía cargada.' });
   }
 });
 
@@ -777,7 +1095,6 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
   }
 });
 
-// Registro rápido de Voto Externo (Día de la Elección: solo Nombre sin acentos)
 app.post('/api/simpatizantes/externo', async (req, res) => {
   try {
     const { nombre, seccion, rol, seccion_asignada } = req.body;

@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Cunduacán 2027 · Organización Territorial</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
   <input type="file" id="input-foto-ine" accept="image/*" capture="environment" class="oculto" />
@@ -150,6 +152,9 @@
         </button>
         <button type="button" class="menu-item" data-vista="sec-estructura" onclick="navegarA('sec-estructura', 'Registro de Integrantes · Estructura')">
           🏛️ Registro de Integrantes
+        </button>
+        <button type="button" id="menu-mi-zona" class="menu-item" data-vista="sec-mi-zona" onclick="navegarA('sec-mi-zona', 'Mi Zona · Estructura y Cartografía')">
+          🧭 Mi Zona y Mapa
         </button>
         <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios y Equipo')">
           🔐 Usuarios y Equipo
@@ -571,9 +576,9 @@
             </div>
           </div>
 
-          <!-- BARRA DE LOGO DEL PARTIDO PARA ENCABEZADO IZQUIERDO DE PDF -->
-          <div class="barra-logos-pdf no-print">
-            <div class="logo-item-box">
+          <!-- BARRA DE LOGO DEL PARTIDO Y CARTOGRAFÍA GEOJSON -->
+          <div class="barra-logos-pdf no-print" style="display:flex; flex-wrap:wrap; gap:12px;">
+            <div class="logo-item-box" style="flex:1; min-width:280px;">
               <img id="preview-logo-partido" class="logo-mini-preview oculto" alt="Logo Partido" />
               <div class="logo-item-info">
                 <strong>Logo del Partido (Izquierda PDF)</strong>
@@ -584,6 +589,18 @@
                 <input type="file" accept="image/*" class="oculto" onchange="subirLogoPDF(event, 'partido')" />
               </label>
               <button type="button" id="btn-quitar-logo-partido" class="btn btn-sm btn-gris oculto" onclick="quitarLogoPDF('partido')">✕</button>
+            </div>
+
+            <div class="logo-item-box" style="flex:1; min-width:280px;">
+              <div class="logo-item-info">
+                <strong>Cartografía Interactiva (GeoJSON Cunduacán)</strong>
+                <span id="estado-geojson-mapa">Verificando cartografía cargada...</span>
+              </div>
+              <label class="btn btn-sm btn-morado" style="cursor:pointer;">
+                🗺️ Subir .GeoJSON
+                <input type="file" accept=".geojson,.json,application/geo+json,application/json" class="oculto" onchange="subirGeoJSONMapa(event)" />
+              </label>
+              <button type="button" id="btn-quitar-geojson-mapa" class="btn btn-sm btn-gris oculto" onclick="eliminarGeoJSONMapa()" title="Eliminar cartografía">✕</button>
             </div>
           </div>
 
@@ -855,6 +872,98 @@
       </section>
 
       <!-- ==========================================
+           5C. MI ZONA · VISTA EXCLUSIVA SOLO LECTURA (COORDINADOR DE ZONA) + MAPA LEAFLET
+           ========================================== -->
+      <section id="sec-mi-zona" class="vista-seccion oculto">
+        <div class="card" style="border-left: 4px solid var(--morado-principal);">
+          <div class="card-header-flex">
+            <div>
+              <h3 id="cz-titulo-zona" style="margin:0;">Zona Asignada · Consulta Territorial</h3>
+              <small style="color:#6b7280; font-size:0.84rem;">Vista de solo lectura · Superior jerárquico, estructura de zona y promotores</small>
+            </div>
+            <div class="acciones-excel no-print" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div id="cz-selector-zona-wrap" class="oculto" style="display:flex; align-items:center; gap:6px;">
+                <label for="cz-selector-zona" style="font-size:0.84rem; font-weight:700; color:var(--morado-oscuro);">Ver Zona:</label>
+                <select id="cz-selector-zona" onchange="cargarMiZona()" style="padding:6px 10px; border:1.5px solid #d1d5db; border-radius:8px; font-weight:700;"></select>
+              </div>
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFMiZona()">📄 Exportar PDF</button>
+              <button type="button" class="btn btn-sm btn-editar" onclick="abrirSIGE8INE()">🌐 Cartografía INE (SIGE8)</button>
+            </div>
+          </div>
+
+          <div class="grid-kpi" style="margin-top:12px;">
+            <div class="kpi-card" style="border-left:4px solid #ea580c;">
+              <span class="kpi-label">Superior Jerárquico · Coordinador Regional</span>
+              <span id="cz-regional-nombre" class="kpi-valor" style="font-size:1.05rem; color:var(--morado-oscuro);">Sin asignar</span>
+              <small id="cz-regional-detalle" style="color:#6b7280; font-size:0.78rem;">-</small>
+            </div>
+            <div class="kpi-card" style="border-left:4px solid var(--morado-principal);">
+              <span class="kpi-label">Coordinador de Zona</span>
+              <span id="cz-zona-nombre" class="kpi-valor" style="font-size:1.05rem; color:var(--morado-principal);">Sin asignar</span>
+              <small id="cz-zona-detalle" style="color:#6b7280; font-size:0.78rem;">-</small>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Rutas en la Zona</span>
+              <span id="cz-kpi-rutas" class="kpi-valor">0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Secciones en la Zona</span>
+              <span id="cz-kpi-secciones" class="kpi-valor">0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Promotores en la Zona</span>
+              <span id="cz-kpi-promotores" class="kpi-valor verde">0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MAPA INTERACTIVO LEAFLET (OPCIÓN 3) -->
+        <div id="card-mapa-mi-zona" class="card no-print">
+          <div class="card-header-flex" style="margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;">🗺️ Mapa Interactivo de la Zona (Cartografía Seccional)</h3>
+              <small style="color:#6b7280; font-size:0.82rem;">Haz clic sobre cualquier sección en el mapa o usa los selectores para hacer zoom automático.</small>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button type="button" class="btn btn-sm btn-gris" onclick="enfocarMapaZonaCompleta()">🎯 Toda la Zona</button>
+              <button type="button" class="btn btn-sm btn-editar" onclick="abrirSIGE8INE()">🌐 Abrir SIGE8 Oficial</button>
+            </div>
+          </div>
+
+          <div class="filtros-bar" style="margin-bottom:10px;">
+            <select id="cz-mapa-filtro-ruta" onchange="enfocarMapaPorRuta()">
+              <option value="">Todas las rutas de la zona</option>
+            </select>
+            <select id="cz-mapa-filtro-seccion" onchange="enfocarMapaPorSeccion()">
+              <option value="">Ir a una sección específica...</option>
+            </select>
+          </div>
+
+          <div id="cz-mapa-estado" class="alerta-ine oculto" style="margin-bottom:10px;"></div>
+          <div id="mapa-mi-zona" style="height:430px; width:100%; border-radius:10px; border:1.5px solid #e9d5ff; z-index:1;"></div>
+        </div>
+
+        <!-- DESGLOSE JERÁRQUICO POR RUTA, SECCIÓN Y PROMOTORES (SOLO LECTURA) -->
+        <div class="card">
+          <div class="card-header-flex">
+            <h3>Estructura y Promotores por Ruta y Sección</h3>
+            <div class="acciones-excel no-print">
+              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFMiZona()">📄 Exportar PDF</button>
+            </div>
+          </div>
+
+          <div class="filtros-bar no-print">
+            <select id="cz-filtro-ruta" onchange="renderizarEstructuraMiZona()">
+              <option value="">Todas las rutas</option>
+            </select>
+            <input type="text" id="cz-filtro-busqueda" placeholder="Buscar por nombre, sección, teléfono o localidad..." oninput="renderizarEstructuraMiZona()" />
+          </div>
+
+          <div id="cz-contenedor-rutas"></div>
+        </div>
+      </section>
+
+      <!-- ==========================================
            6. USUARIOS Y EQUIPO
            ========================================== -->
       <section id="sec-usuarios" class="vista-seccion oculto">
@@ -865,7 +974,7 @@
           <form id="form-usuario" class="form-grid" autocomplete="off">
             <div class="campo">
               <label for="usu-nombre">Nombre de Usuario *</label>
-              <input type="text" id="usu-nombre" required autocomplete="off" placeholder="Ej. capturista1" />
+              <input type="text" id="usu-nombre" required autocomplete="off" placeholder="Ej. coord_zona1" />
             </div>
             <div class="campo">
               <label for="usu-password">Contraseña Inicial *</label>
@@ -876,12 +985,17 @@
               <select id="usu-rol" onchange="toggleCampoSeccionUsuario()">
                 <option value="capturista">capturista (Solo captura)</option>
                 <option value="pase_lista">pase_lista (Asistencia por sección)</option>
+                <option value="coord_zona">coord_zona (Solo lectura de su zona + mapa)</option>
                 <option value="admin">admin (Super Usuario)</option>
               </select>
             </div>
             <div id="grupo-usu-seccion" class="campo oculto">
               <label for="usu-seccion">Sección Asignada *</label>
               <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+            </div>
+            <div id="grupo-usu-zona" class="campo oculto">
+              <label for="usu-zona">Zona Asignada (1 a 20) *</label>
+              <select id="usu-zona"></select>
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">➕ Crear Usuario</button>
@@ -903,7 +1017,7 @@
                   <th>Usuario</th>
                   <th>Contraseña</th>
                   <th>Rol</th>
-                  <th>Sección</th>
+                  <th>Sección / Zona</th>
                   <th class="no-print">Acciones</th>
                 </tr>
               </thead>
