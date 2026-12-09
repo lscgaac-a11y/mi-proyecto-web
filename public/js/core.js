@@ -1,0 +1,916 @@
+// ==========================================
+// CATÁLOGO OFICIAL DE 60 SECCIONES DE CUNDUACÁN Y ESTADO COMPARTIDO
+// ==========================================
+const SECCIONES_CUNDUACAN = [
+  ...Array.from({ length: 59 }, (_, i) => String(609 + i).padStart(4, '0')).filter(s => s !== '0654'),
+  '1202',
+  '1203'
+];
+
+const RUTAS_CUNDUACAN = Array.from({ length: 37 }, (_, i) => i + 1);
+
+const META_SIMPATIZANTES_PROMOTOR = 15;
+const REGISTROS_POR_PAGINA = 30;
+const URL_SIGE8_INE = 'https://cartografia.ine.mx/sige8/mapas/mapas-digitales';
+
+const REGEX_ACENTOS = /[áéíóúüÁÉÍÓÚÜàèìòùÀÈÌÒÙâêîôûÂÊÎÔÛäëïöüÄËÏÖÜ]/;
+
+const DECLARACION_COMPROMISO_DEFAULT =
+`Por medio de la presente cédula, manifiesto mi voluntad libre y consciente de integrarme como participante activo en las tareas de organización, promoción y movilización ciudadana dentro de Movimiento Ciudadano, bajo los siguientes compromisos:
+- Conducirme con respeto, civilidad, honestidad y apego a los principios democráticos y documentos básicos de Movimiento Ciudadano.
+- Participar de manera solidaria y responsable en las actividades territoriales, brigadas informativas y acciones de movilización asignadas en mi región, zona, ruta o sección.
+- Fomentar el diálogo respetuoso con la ciudadanía, promoviendo propuestas constructivas y evitando cualquier forma de descalificación o violencia política.
+- Resguardar con confidencialidad la información operativa y los datos personales a los que tenga acceso con motivo de mi participación.`;
+
+const AVISO_PRIVACIDAD_DEFAULT =
+`AVISO DE PRIVACIDAD: Los datos personales recabados en la presente cédula serán protegidos, incorporados y resguardados con estricta confidencialidad conforme a la legislación aplicable en materia de protección de datos personales, utilizándose exclusivamente para fines de organización interna, acreditación y coordinación territorial.`;
+
+let usuarioActual = null;
+let cacheAvances = [];
+let cacheSimpatizantes = [];
+let cachePromotores = [];
+let cacheEstructura = [];
+let cacheZonasConfig = [];
+let cacheUsuarios = [];
+
+let seccionesSeleccionadasEst = new Set();
+let zonasRegionalSeleccionadasEst = new Set();
+
+// Mapa: rutaNum (number) -> Set<string> (secciones de esa ruta en la zona actual)
+let mapaRutasConfig = new Map();
+let rutaActivaConfig = null;
+
+let promotoresExpandidos = new Set();
+let destinoINEActual = null;
+let guardandoEstructura = false;
+let guardandoVotoExterno = false;
+let snapshotEscaneoEstructura = null;
+
+// Estado del modal y gráfica de detalle por sección
+let chartDetalleSeccion = null;
+let seccionDetalleActual = null;
+let tipoGraficaSeccion = 'bar';
+
+// Estado de Mi Zona (rol coord_zona) y Mapa Leaflet
+let cacheMiZona = null;
+let cacheGeoJSONMapa = null;
+let mapaLeafletMiZona = null;
+let capaGeoJSONMiZona = null;
+let capasPorSeccionMapa = new Map();
+let seccionResaltadaMapa = null;
+
+const estadoPaginacion = {
+  avances: { pagina: 1, filtroHash: '' },
+  avancePromotores: { pagina: 1, filtroHash: '' },
+  simpatizantes: { pagina: 1, filtroHash: '' },
+  paseLista: { pagina: 1, filtroHash: '' },
+  promotores: { pagina: 1, filtroHash: '' },
+  estructura: { pagina: 1, filtroHash: '' },
+  usuarios: { pagina: 1, filtroHash: '' }
+};
+
+function esSuperUsuario() {
+  return usuarioActual && usuarioActual.rol === 'admin';
+}
+
+function esCapturista() {
+  return usuarioActual && usuarioActual.rol === 'capturista';
+}
+
+function esPaseLista() {
+  return usuarioActual && usuarioActual.rol === 'pase_lista';
+}
+
+function esCoordZona() {
+  return usuarioActual && usuarioActual.rol === 'coord_zona';
+}
+
+function tieneAcentos(txt) {
+  return REGEX_ACENTOS.test(String(txt || ''));
+}
+
+function quitarAcentosPreservandoEnie(txt) {
+  return String(txt || '')
+    .replace(/ñ/g, '__enie_min__')
+    .replace(/Ñ/g, '__ENIE_MAY__')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/__enie_min__/g, 'ñ')
+    .replace(/__ENIE_MAY__/g, 'Ñ');
+}
+
+function mostrarEstadoINE(destino, mensaje, tipo = 'info') {
+  const mapaCajas = {
+    simpatizante: 'estado-ine-simpatizante',
+    promotor: 'estado-ine-promotor',
+    estructura: 'estado-ine-estructura',
+    votoExterno: 'pl-ext-estado',
+    mapaMiZona: 'cz-mapa-estado'
+  };
+  const caja = document.getElementById(mapaCajas[destino]);
+  if (!caja) return;
+
+  const estilos = {
+    info: { texto: '#6a1b9a', borde: '#8e24aa', fondo: '#f3e5f5' },
+    ok: { texto: '#15803d', borde: '#15803d', fondo: '#dcfce7' },
+    alerta: { texto: '#b45309', borde: '#b45309', fondo: '#fef3c7' },
+    error: { texto: '#b91c1c', borde: '#b91c1c', fondo: '#fee2e2' }
+  };
+  const st = estilos[tipo] || estilos.info;
+  caja.style.color = st.texto;
+  caja.style.borderLeftColor = st.borde;
+  caja.style.background = st.fondo;
+  caja.textContent = mensaje;
+  caja.classList.remove('oculto');
+}
+
+function configurarBloqueoAcentosNombres() {
+  const idsCamposNombre = [
+    'pl-ext-nombre',
+    'simp-nombre',
+    'prom-nombre',
+    'est-apellido-paterno',
+    'est-apellido-materno',
+    'est-nombres'
+  ];
+
+  idsCamposNombre.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    el.addEventListener('input', () => {
+      if (tieneAcentos(el.value)) {
+        const pos = el.selectionStart;
+        el.value = quitarAcentosPreservandoEnie(el.value);
+        if (typeof pos === 'number') {
+          el.setSelectionRange(pos, pos);
+        }
+        if (id === 'pl-ext-nombre') {
+          mostrarEstadoINE(
+            'votoExterno',
+            'Los acentos fueron removidos automáticamente (en la credencial INE los nombres y apellidos no llevan acento).',
+            'alerta'
+          );
+        }
+      }
+    });
+  });
+}
+
+function obtenerPrefijoFolioRol(rol) {
+  const r = String(rol || '').trim();
+  if (r === 'Coordinador Regional') return 'CRE';
+  if (r === 'Coordinador de Zona') return 'CZ';
+  if (r === 'Coordinador de Ruta') return 'CR';
+  return 'JS';
+}
+
+function construirFolioEstructura(rol, id) {
+  const prefijo = obtenerPrefijoFolioRol(rol);
+  return `${prefijo}-2027-${String(id).padStart(4, '0')}`;
+}
+
+function parsearZonasRegistro(reg) {
+  if (!reg) return [];
+  const arr = String(reg.zonas || '')
+    .split(',')
+    .map(z => Number(z.replace(/\D/g, '')))
+    .filter(z => z >= 1 && z <= 20);
+  if (arr.length > 0) {
+    return Array.from(new Set(arr)).sort((a, b) => a - b);
+  }
+  const zUnica = Number(reg.zona);
+  return zUnica >= 1 && zUnica <= 20 ? [zUnica] : [];
+}
+
+function parsearDetalleRutas(cfg) {
+  if (!cfg) return [];
+  try {
+    const arr = JSON.parse(cfg.detalle_rutas || '[]');
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map(item => ({
+          ruta: Number(item.ruta),
+          secciones: Array.isArray(item.secciones)
+            ? item.secciones.map(s => String(s).trim().padStart(4, '0')).filter(Boolean).sort()
+            : []
+        }))
+        .filter(item => item.ruta >= 1 && item.ruta <= 37)
+        .sort((a, b) => a.ruta - b.ruta);
+    }
+  } catch (_) {}
+
+  const rutas = String(cfg.rutas || '').split(',').map(r => Number(r.trim())).filter(Boolean);
+  const secciones = String(cfg.secciones || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (rutas.length === 1) {
+    return [{ ruta: rutas[0], secciones }];
+  }
+  return rutas.map((r, idx) => ({
+    ruta: r,
+    secciones: idx === 0 ? secciones : []
+  }));
+}
+
+// ==========================================
+// TEXTOS EDITABLES Y CARGA .TXT PARA PDF ACTIVISMO
+// ==========================================
+function inicializarTextosCedulaPDF() {
+  const txtDecl = document.getElementById('est-declaracion-txt');
+  const txtPriv = document.getElementById('est-aviso-privacidad');
+  if (!txtDecl || !txtPriv) return;
+
+  txtDecl.value = localStorage.getItem('pdf_declaracion_compromiso') || DECLARACION_COMPROMISO_DEFAULT;
+  txtPriv.value = localStorage.getItem('pdf_aviso_privacidad') || AVISO_PRIVACIDAD_DEFAULT;
+
+  txtDecl.addEventListener('input', () => {
+    localStorage.setItem('pdf_declaracion_compromiso', txtDecl.value);
+  });
+  txtPriv.addEventListener('input', () => {
+    localStorage.setItem('pdf_aviso_privacidad', txtPriv.value);
+  });
+}
+
+function cargarDeclaracionDesdeTXT(e) {
+  const archivo = e.target.files && e.target.files[0];
+  if (!archivo) return;
+
+  const lector = new FileReader();
+  lector.onload = (ev) => {
+    const contenido = String(ev.target.result || '').trim();
+    const txtDecl = document.getElementById('est-declaracion-txt');
+    if (txtDecl && contenido) {
+      txtDecl.value = contenido;
+      localStorage.setItem('pdf_declaracion_compromiso', contenido);
+      alert('Declaración de compromiso cargada correctamente desde el archivo .txt.');
+    }
+  };
+  lector.readAsText(archivo, 'UTF-8');
+  e.target.value = '';
+}
+
+// ==========================================
+// GESTIÓN DE LOGO DEL PARTIDO PARA ENCABEZADO IZQUIERDO DE PDF
+// ==========================================
+function cargarImagenComoPNG(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: canvas.width,
+          height: canvas.height
+        });
+      } catch (_) {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function obtenerLogosPDF() {
+  const b64Par = localStorage.getItem('pdf_logo_partido');
+  let partido = b64Par ? await cargarImagenComoPNG(b64Par) : null;
+  if (!partido) {
+    partido = (await cargarImagenComoPNG('./logo-partido.png')) ||
+              (await cargarImagenComoPNG('./logo-partido.jpg'));
+  }
+  return { partido };
+}
+
+function calcularDimensionesLogo(logo, maxAncho, maxAlto) {
+  if (!logo || !logo.width || !logo.height) return null;
+  const ratio = logo.width / logo.height;
+  let alto = maxAlto;
+  let ancho = alto * ratio;
+  if (ancho > maxAncho) {
+    ancho = maxAncho;
+    alto = ancho / ratio;
+  }
+  return { ancho, alto };
+}
+
+function subirLogoPDF(e, tipo) {
+  const archivo = e.target.files && e.target.files[0];
+  if (!archivo) return;
+
+  const lector = new FileReader();
+  lector.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxAncho = 500;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxAncho) {
+        h = Math.round((h * maxAncho) / w);
+        w = maxAncho;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/png');
+      localStorage.setItem(`pdf_logo_${tipo}`, dataUrl);
+      actualizarVistaPreviaLogos();
+    };
+    img.src = ev.target.result;
+  };
+  lector.readAsDataURL(archivo);
+  e.target.value = '';
+}
+
+function quitarLogoPDF(tipo) {
+  localStorage.removeItem(`pdf_logo_${tipo}`);
+  actualizarVistaPreviaLogos();
+}
+
+async function actualizarVistaPreviaLogos() {
+  const logos = await obtenerLogosPDF();
+  const imgEl = document.getElementById('preview-logo-partido');
+  const estadoEl = document.getElementById('estado-logo-partido');
+  const btnQuitar = document.getElementById('btn-quitar-logo-partido');
+  if (!imgEl || !estadoEl || !btnQuitar) return;
+
+  const logoData = logos.partido;
+  const tieneLocal = Boolean(localStorage.getItem('pdf_logo_partido'));
+
+  if (logoData) {
+    imgEl.src = logoData.dataUrl;
+    imgEl.classList.remove('oculto');
+    estadoEl.textContent = tieneLocal
+      ? 'Cargado desde este equipo (listo para PDF)'
+      : 'Cargado desde archivo public/logo-partido';
+    estadoEl.style.color = 'var(--verde)';
+  } else {
+    imgEl.classList.add('oculto');
+    estadoEl.textContent = 'Sin cargar (o coloca public/logo-partido.png)';
+    estadoEl.style.color = 'var(--texto-suave)';
+  }
+
+  if (tieneLocal) {
+    btnQuitar.classList.remove('oculto');
+  } else {
+    btnQuitar.classList.add('oculto');
+  }
+}
+
+// ==========================================
+// PAGINACIÓN (30 REGISTROS POR PÁGINA)
+// ==========================================
+function paginarLista(clave, items, filtroHash = '') {
+  if (!estadoPaginacion[clave]) {
+    estadoPaginacion[clave] = { pagina: 1, filtroHash: '' };
+  }
+  const estado = estadoPaginacion[clave];
+
+  if (estado.filtroHash !== filtroHash) {
+    estado.pagina = 1;
+    estado.filtroHash = filtroHash;
+  }
+
+  const total = items.length;
+  const totalPaginas = Math.max(1, Math.ceil(total / REGISTROS_POR_PAGINA));
+  if (estado.pagina > totalPaginas) estado.pagina = totalPaginas;
+  if (estado.pagina < 1) estado.pagina = 1;
+
+  const inicio = (estado.pagina - 1) * REGISTROS_POR_PAGINA;
+  const fin = Math.min(inicio + REGISTROS_POR_PAGINA, total);
+
+  return {
+    itemsPagina: items.slice(inicio, fin),
+    pagina: estado.pagina,
+    totalPaginas,
+    total,
+    inicio: total === 0 ? 0 : inicio + 1,
+    fin
+  };
+}
+
+function obtenerRangoPaginasVisible(actual, totalPaginas) {
+  if (totalPaginas <= 5) {
+    return Array.from({ length: totalPaginas }, (_, i) => i + 1);
+  }
+  const paginas = [1];
+  const inicio = Math.max(2, actual - 1);
+  const fin = Math.min(totalPaginas - 1, actual + 1);
+
+  if (inicio > 2) paginas.push('...');
+  for (let p = inicio; p <= fin; p++) {
+    paginas.push(p);
+  }
+  if (fin < totalPaginas - 1) paginas.push('...');
+  paginas.push(totalPaginas);
+  return paginas;
+}
+
+function renderizarPaginacion(clave, tbody, meta) {
+  if (!tbody) return;
+  const tablaWrap = tbody.closest('.tabla-wrap');
+  if (!tablaWrap) return;
+
+  let contenedor = document.getElementById(`paginacion-${clave}`);
+  if (!contenedor) {
+    contenedor = document.createElement('div');
+    contenedor.id = `paginacion-${clave}`;
+    contenedor.className = 'paginacion-barra no-print';
+    tablaWrap.insertAdjacentElement('afterend', contenedor);
+  }
+
+  if (meta.total === 0) {
+    contenedor.innerHTML = '';
+    contenedor.classList.add('oculto');
+    return;
+  }
+
+  contenedor.classList.remove('oculto');
+
+  let botonesHtml = '';
+  if (meta.totalPaginas > 1) {
+    const rango = obtenerRangoPaginasVisible(meta.pagina, meta.totalPaginas);
+    const numerosHtml = rango.map(item => {
+      if (item === '...') {
+        return '<span class="paginacion-puntos">…</span>';
+      }
+      const activa = item === meta.pagina ? 'activo' : '';
+      return `<button type="button" class="btn-pag ${activa}" onclick="cambiarPagina('${clave}', ${item})">${item}</button>`;
+    }).join('');
+
+    botonesHtml = `
+      <div class="paginacion-controles">
+        <button type="button" class="btn-pag" onclick="cambiarPagina('${clave}', 1)" ${meta.pagina === 1 ? 'disabled' : ''} title="Primera página">«</button>
+        <button type="button" class="btn-pag" onclick="cambiarPagina('${clave}', ${meta.pagina - 1})" ${meta.pagina === 1 ? 'disabled' : ''}>‹ Anterior</button>
+        ${numerosHtml}
+        <button type="button" class="btn-pag" onclick="cambiarPagina('${clave}', ${meta.pagina + 1})" ${meta.pagina === meta.totalPaginas ? 'disabled' : ''}>Siguiente ›</button>
+        <button type="button" class="btn-pag" onclick="cambiarPagina('${clave}', ${meta.totalPaginas})" ${meta.pagina === meta.totalPaginas ? 'disabled' : ''} title="Última página">»</button>
+      </div>
+    `;
+  }
+
+  contenedor.innerHTML = `
+    <div class="paginacion-info">
+      Mostrando <strong>${meta.inicio}–${meta.fin}</strong> de <strong>${meta.total}</strong> registros
+      <span class="paginacion-detalle">· Página ${meta.pagina} de ${meta.totalPaginas}</span>
+    </div>
+    ${botonesHtml}
+  `;
+}
+
+function cambiarPagina(clave, nuevaPagina) {
+  if (!estadoPaginacion[clave]) return;
+  estadoPaginacion[clave].pagina = nuevaPagina;
+
+  const mapaRenders = {
+    avances: { fn: renderizarAvances, tbodyId: 'tabla-avances-body' },
+    avancePromotores: { fn: renderizarAvancePromotores, tbodyId: 'tabla-avance-promotores-body' },
+    simpatizantes: { fn: renderizarSimpatizantes, tbodyId: 'tabla-simpatizantes-body' },
+    paseLista: { fn: renderizarPaseLista, tbodyId: 'tabla-pase-lista-body' },
+    promotores: { fn: renderizarPromotores, tbodyId: 'tabla-promotores-body' },
+    estructura: { fn: renderizarEstructura, tbodyId: 'tabla-estructura-body' },
+    usuarios: { fn: renderizarUsuariosTabla, tbodyId: 'tabla-usuarios-body' }
+  };
+
+  const destino = mapaRenders[clave];
+  if (!destino) return;
+
+  destino.fn();
+
+  const tbody = document.getElementById(destino.tbodyId);
+  const tarjeta = tbody ? tbody.closest('.card') : null;
+  if (tarjeta) {
+    tarjeta.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+// ==========================================
+// AJUSTE DE VIEWPORT Y ACCESOS MÓVILES
+// ==========================================
+function asegurarViewportMovil() {
+  let meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    document.head.appendChild(meta);
+  }
+  meta.content = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
+}
+
+function asegurarBotonCerrarSesionTopbar() {
+  const topbar = document.querySelector('.topbar');
+  if (!topbar) return;
+
+  let btnSalir = document.getElementById('btn-topbar-salir');
+  if (!btnSalir) {
+    btnSalir = document.createElement('button');
+    btnSalir.id = 'btn-topbar-salir';
+    btnSalir.type = 'button';
+    btnSalir.className = 'btn btn-sm btn-rojo btn-salir-movil no-print';
+    btnSalir.textContent = 'Cerrar sesión';
+    btnSalir.onclick = cerrarSesion;
+    topbar.appendChild(btnSalir);
+  }
+}
+
+// ==========================================
+// GENERADOR DE REPORTES PDF (LOGO PARTIDO A LA IZQUIERDA)
+// ==========================================
+async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchivo, orientacion = 'landscape' }) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
+    return;
+  }
+
+  const logos = await obtenerLogosPDF();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: orientacion, unit: 'mm', format: 'letter' });
+  const anchoPagina = doc.internal.pageSize.getWidth();
+  const fechaHora = new Date().toLocaleString('es-MX', {
+    dateStyle: 'short',
+    timeStyle: 'short'
+  });
+
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 0, anchoPagina, 24, 'F');
+  doc.setFillColor(59, 7, 100);
+  doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
+
+  const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
+  if (dimPar) {
+    doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+  }
+
+  doc.setTextColor(59, 7, 100);
+  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Cunduacán 2027 · ${titulo}`, anchoPagina / 2, 10, { align: 'center' });
+
+  doc.setTextColor(88, 28, 135);
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`${subtitulo}  |  Registros: ${filas.length}  |  Generado: ${fechaHora}`, anchoPagina / 2, 16.5, { align: 'center' });
+
+  doc.autoTable({
+    head: [columnas],
+    body: filas,
+    startY: 28,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.4,
+      cellPadding: 2.1,
+      textColor: [31, 41, 55],
+      lineColor: [233, 213, 255],
+      lineWidth: 0.2
+    },
+    headStyles: {
+      fillColor: [107, 33, 168],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 7.6
+    },
+    alternateRowStyles: {
+      fillColor: [250, 247, 255]
+    },
+    margin: { left: 12, right: 12, bottom: 16 },
+    didDrawPage: (data) => {
+      const totalPaginas = doc.internal.getNumberOfPages();
+      const altoPagina = doc.internal.pageSize.getHeight();
+      doc.setFontSize(8);
+      doc.setTextColor(107, 114, 128);
+      doc.text(
+        `Organización Territorial Cunduacán · Página ${data.pageNumber} de ${totalPaginas}`,
+        anchoPagina - 12,
+        altoPagina - 7,
+        { align: 'right' }
+      );
+    }
+  });
+
+  doc.save(nombreArchivo);
+}
+
+// ==========================================
+// INICIALIZACIÓN, CATÁLOGOS Y NAVEGACIÓN
+// ==========================================
+document.addEventListener('DOMContentLoaded', () => {
+  asegurarViewportMovil();
+  poblarCatalogosIniciales();
+  inicializarTextosCedulaPDF();
+  configurarEventosFormularios();
+  configurarListenerCamaraINE();
+  configurarProteccionAutofillEstructura();
+  configurarBloqueoAcentosNombres();
+  actualizarVistaPreviaLogos();
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      cerrarDetalleSeccion();
+    }
+  });
+
+  const guardado = localStorage.getItem('usuario_territorial');
+  if (guardado) {
+    try {
+      usuarioActual = JSON.parse(guardado);
+      iniciarSesionUI();
+    } catch {
+      localStorage.removeItem('usuario_territorial');
+    }
+  }
+});
+
+function poblarCatalogosIniciales() {
+  const dl = document.getElementById('lista-secciones-cunduacan');
+  if (dl) {
+    dl.innerHTML = SECCIONES_CUNDUACAN.map(sec => `<option value="${sec}"></option>`).join('');
+  }
+
+  const filtroZona = document.getElementById('filtro-est-zona');
+  const usuZona = document.getElementById('usu-zona');
+  const czSelectorZona = document.getElementById('cz-selector-zona');
+
+  if (usuZona) usuZona.innerHTML = '<option value="">Selecciona zona...</option>';
+  if (czSelectorZona) czSelectorZona.innerHTML = '';
+
+  for (let z = 1; z <= 20; z++) {
+    if (filtroZona) filtroZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
+    if (usuZona) usuZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
+    if (czSelectorZona) czSelectorZona.innerHTML += `<option value="${z}">Zona ${z}</option>`;
+  }
+
+  poblarSelectorZonasConfig();
+  renderizarEditorConfigZona();
+  alCambiarRolEstructura();
+}
+
+function poblarSelectorZonasConfig() {
+  const cfgZona = document.getElementById('cfg-zona');
+  if (!cfgZona) return;
+  const valorPrevio = cfgZona.value || '1';
+  const armadasMap = new Map(cacheZonasConfig.map(c => [Number(c.zona), parsearDetalleRutas(c)]));
+
+  cfgZona.innerHTML = '';
+  for (let z = 1; z <= 20; z++) {
+    const detalle = armadasMap.get(z);
+    const etiqueta = detalle
+      ? `Zona ${z} (Armada · ${detalle.length} ruta${detalle.length === 1 ? '' : 's'})`
+      : `Zona ${z} (Disponible)`;
+    cfgZona.innerHTML += `<option value="${z}">${etiqueta}</option>`;
+  }
+  if (valorPrevio) cfgZona.value = valorPrevio;
+}
+
+function abrirSidebarMovil() {
+  document.getElementById('sidebar').classList.add('abierta');
+  document.getElementById('overlay-sidebar').classList.add('activa');
+}
+
+function cerrarSidebarMovil() {
+  document.getElementById('sidebar').classList.remove('abierta');
+  document.getElementById('overlay-sidebar').classList.remove('activa');
+}
+
+function navegarA(idSeccion, titulo) {
+  document.querySelectorAll('.vista-seccion').forEach(sec => sec.classList.add('oculto'));
+  document.querySelectorAll('.menu-item').forEach(btn => btn.classList.remove('activo'));
+
+  const sec = document.getElementById(idSeccion);
+  const btn = document.querySelector(`.menu-item[data-vista="${idSeccion}"]`);
+  if (sec) sec.classList.remove('oculto');
+  if (btn) btn.classList.add('activo');
+  if (titulo) document.getElementById('titulo-vista-actual').textContent = titulo;
+
+  cerrarSidebarMovil();
+
+  if (idSeccion === 'sec-avances') cargarTodo();
+  if (idSeccion === 'sec-avance-promotores') {
+    Promise.all([cargarPromotores(), cargarSimpatizantes()]).then(renderizarAvancePromotores);
+  }
+  if (idSeccion === 'sec-simpatizantes') {
+    if (esCapturista()) {
+      cargarPromotores();
+    } else {
+      Promise.all([cargarSimpatizantes(), cargarPromotores()]);
+    }
+  }
+  if (idSeccion === 'sec-pase-lista') cargarSimpatizantes();
+  if (idSeccion === 'sec-promotores') {
+    if (esCapturista()) {
+      cargarPromotores();
+    } else {
+      Promise.all([cargarPromotores(), cargarSimpatizantes()]);
+    }
+  }
+  if (idSeccion === 'sec-armado-zonas') {
+    actualizarVistaPreviaLogos();
+    verificarEstadoGeoJSON();
+    cargarZonasConfig().then(() => {
+      alCambiarZonaConfig();
+    });
+  }
+  if (idSeccion === 'sec-estructura') {
+    Promise.all([cargarEstructura(), cargarZonasConfig()]).then(() => {
+      const rol = document.getElementById('est-rol')?.value || 'Coordinador Regional';
+      if (rol === 'Coordinador Regional') {
+        renderizarChipsZonasRegional();
+      } else {
+        poblarZonasDisponiblesEstructura(true);
+      }
+      actualizarEnlaceSuperiorEstructura();
+      actualizarPreviewFolioEstructura();
+    });
+  }
+  if (idSeccion === 'sec-mi-zona') {
+    cargarMiZona();
+  }
+  if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
+}
+
+// ==========================================
+// LOGIN Y SESIÓN
+// ==========================================
+function configurarEventosFormularios() {
+  document.getElementById('form-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const usuario = document.getElementById('login-usuario').value.trim();
+    const password = document.getElementById('login-password').value;
+    const errorEl = document.getElementById('login-error');
+    errorEl.textContent = '';
+
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usuario, password })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errorEl.textContent = data.error || 'Usuario o contraseña incorrectos.';
+        return;
+      }
+      usuarioActual = data;
+      localStorage.setItem('usuario_territorial', JSON.stringify(data));
+      iniciarSesionUI();
+    } catch {
+      errorEl.textContent = 'Error de conexión con el servidor.';
+    }
+  });
+
+  document.getElementById('form-cambiar-password').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nuevoPassword = document.getElementById('nuevo-password').value;
+    const res = await fetch(`/api/usuarios/${usuarioActual.id}/password`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nuevoPassword })
+    });
+    if (res.ok) {
+      usuarioActual.requiere_cambio = false;
+      localStorage.setItem('usuario_territorial', JSON.stringify(usuarioActual));
+      document.getElementById('modal-password').classList.add('oculto');
+    }
+  });
+
+  document.getElementById('form-simpatizante').addEventListener('submit', guardarSimpatizante);
+  document.getElementById('form-promotor').addEventListener('submit', guardarPromotor);
+  document.getElementById('form-config-zona').addEventListener('submit', guardarConfigZona);
+  document.getElementById('form-estructura').addEventListener('submit', guardarEstructura);
+  document.getElementById('form-usuario').addEventListener('submit', crearUsuario);
+}
+
+function iniciarSesionUI() {
+  asegurarViewportMovil();
+  document.getElementById('vista-login').classList.add('oculto');
+  document.getElementById('vista-app').classList.remove('oculto');
+  asegurarBotonCerrarSesionTopbar();
+
+  document.getElementById('sidebar-nombre-usuario').textContent = usuarioActual.usuario;
+  if (esSuperUsuario()) {
+    document.getElementById('sidebar-rol-usuario').textContent = 'SUPER USUARIO · ADMIN';
+  } else if (esCapturista()) {
+    document.getElementById('sidebar-rol-usuario').textContent = 'CAPTURISTA · SOLO CAPTURA';
+  } else if (esPaseLista()) {
+    document.getElementById('sidebar-rol-usuario').textContent = `Pase de Lista · Sec. ${usuarioActual.seccion_asignada || 'Sin asignar'}`;
+  } else if (esCoordZona()) {
+    document.getElementById('sidebar-rol-usuario').textContent = `Coord. de Zona · Zona ${usuarioActual.zona_asignada || 'Sin asignar'}`;
+  } else {
+    document.getElementById('sidebar-rol-usuario').textContent = usuarioActual.rol;
+  }
+
+  if (usuarioActual.requiere_cambio) {
+    document.getElementById('modal-password').classList.remove('oculto');
+  }
+
+  document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
+    btn.classList.remove('oculto');
+  });
+
+  const cardTablaSimp = document.getElementById('card-tabla-simpatizantes');
+  const cardTablaProm = document.getElementById('card-tabla-promotores');
+  const btnImprimir = document.getElementById('btn-topbar-imprimir');
+  const plKpiGrid = document.getElementById('pl-kpi-grid');
+  const plAccionesExport = document.getElementById('pl-acciones-export');
+  const plFiltroSeccion = document.getElementById('pl-filtro-seccion');
+  const plFiltroOrigen = document.getElementById('pl-filtro-origen');
+  const plFiltroEstado = document.getElementById('pl-filtro-estado');
+  const grupoExtSec = document.getElementById('grupo-pl-ext-seccion');
+  const inputExtSec = document.getElementById('pl-ext-seccion');
+  const czSelectorWrap = document.getElementById('cz-selector-zona-wrap');
+
+  document.body.classList.remove('rol-pase-lista');
+  if (cardTablaSimp) cardTablaSimp.classList.remove('oculto');
+  if (cardTablaProm) cardTablaProm.classList.remove('oculto');
+  if (btnImprimir) btnImprimir.classList.remove('oculto');
+  if (plKpiGrid) plKpiGrid.classList.remove('oculto');
+  if (plAccionesExport) plAccionesExport.classList.remove('oculto');
+  if (plFiltroSeccion) {
+    plFiltroSeccion.classList.remove('oculto');
+    plFiltroSeccion.value = '';
+  }
+  if (plFiltroOrigen) plFiltroOrigen.classList.remove('oculto');
+  if (plFiltroEstado) plFiltroEstado.classList.remove('oculto');
+  if (grupoExtSec) grupoExtSec.classList.remove('oculto');
+  if (inputExtSec) inputExtSec.required = true;
+
+  if (czSelectorWrap) {
+    if (esSuperUsuario()) {
+      czSelectorWrap.classList.remove('oculto');
+      czSelectorWrap.style.display = 'flex';
+    } else {
+      czSelectorWrap.classList.add('oculto');
+      czSelectorWrap.style.display = 'none';
+    }
+  }
+
+  const menuUsuarios = document.getElementById('menu-usuarios');
+  if (!esSuperUsuario()) {
+    menuUsuarios.classList.add('oculto');
+  }
+
+  if (esPaseLista()) {
+    document.body.classList.add('rol-pase-lista');
+    document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
+      if (btn.dataset.vista !== 'sec-pase-lista') btn.classList.add('oculto');
+    });
+    if (plKpiGrid) plKpiGrid.classList.add('oculto');
+    if (plAccionesExport) plAccionesExport.classList.add('oculto');
+    if (plFiltroSeccion) plFiltroSeccion.classList.add('oculto');
+    if (plFiltroOrigen) plFiltroOrigen.classList.add('oculto');
+    if (plFiltroEstado) plFiltroEstado.classList.add('oculto');
+    if (btnImprimir) btnImprimir.classList.add('oculto');
+    if (grupoExtSec) grupoExtSec.classList.add('oculto');
+    if (inputExtSec) inputExtSec.required = false;
+
+    cargarSimpatizantes();
+    navegarA('sec-pase-lista', `Pase de Lista · Sección ${usuarioActual.seccion_asignada || ''}`);
+  } else if (esCoordZona()) {
+    document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
+      if (btn.dataset.vista !== 'sec-mi-zona') btn.classList.add('oculto');
+    });
+    navegarA('sec-mi-zona', `Mi Zona · Zona ${usuarioActual.zona_asignada || ''}`);
+  } else if (esCapturista()) {
+    const vistasCapturista = new Set(['sec-simpatizantes', 'sec-promotores']);
+    document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
+      if (!vistasCapturista.has(btn.dataset.vista)) btn.classList.add('oculto');
+    });
+    if (cardTablaSimp) cardTablaSimp.classList.add('oculto');
+    if (cardTablaProm) cardTablaProm.classList.add('oculto');
+    if (btnImprimir) btnImprimir.classList.add('oculto');
+
+    cargarPromotores();
+    navegarA('sec-simpatizantes', 'Captura de Simpatizantes');
+  } else {
+    cargarTodo();
+    navegarA('sec-avances', 'Avances y Resumen General');
+  }
+}
+
+function cerrarSesion() {
+  localStorage.removeItem('usuario_territorial');
+  usuarioActual = null;
+  location.reload();
+}
+
+async function cargarTodo() {
+  await Promise.all([
+    cargarAvances(),
+    cargarSimpatizantes(),
+    cargarPromotores(),
+    cargarEstructura(),
+    cargarZonasConfig(),
+    verificarEstadoGeoJSON()
+  ]);
+  alCambiarZonaConfig();
+  alCambiarRolEstructura();
+  renderizarAvances();
+  renderizarAvancePromotores();
+  if (esSuperUsuario()) cargarUsuarios();
+}
