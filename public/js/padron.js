@@ -1,7 +1,9 @@
 // ==========================================
-// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE Y APERTURA DE CASILLA)
+// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE, APERTURA Y FILTRO APELLIDO)
 // ==========================================
 const CLAVE_CASILLA_OPERADOR_PREFIX = 'territorial_casilla_operador_v1_';
+let rangoApellidoPaseLista = 'ALL';
+let letraApellidoPaseLista = '';
 
 function obtenerClaveCasillaOperador() {
   const userKey = String(usuarioActual?.usuario || usuarioActual?.id || 'default').trim().toLowerCase();
@@ -34,6 +36,90 @@ function limpiarCasillaActivaOperador() {
   try {
     localStorage.removeItem(obtenerClaveCasillaOperador());
   } catch (_) {}
+}
+
+function inicializarControlesApellidoPaseLista() {
+  const contLetras = document.getElementById('pl-abecedario-rapido');
+  if (!contLetras || contLetras.dataset.listo === '1') return;
+  contLetras.dataset.listo = '1';
+
+  const letras = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  contLetras.innerHTML = letras.map(letra => `
+    <button type="button" class="btn btn-sm btn-gris" data-letra-ap="${letra}" onclick="seleccionarLetraApellidoPaseLista('${letra}')" style="padding:3px 8px; font-size:0.75rem; min-width:28px;">${letra}</button>
+  `).join('');
+}
+
+function actualizarUIControlesApellidoPaseLista() {
+  inicializarControlesApellidoPaseLista();
+
+  document.querySelectorAll('#pl-filtro-apellido-rapido [data-rango-ap]').forEach(btn => {
+    const r = btn.getAttribute('data-rango-ap');
+    const activo = !letraApellidoPaseLista && rangoApellidoPaseLista === r;
+    btn.classList.toggle('btn-morado', activo);
+    btn.classList.toggle('btn-gris', !activo);
+  });
+
+  document.querySelectorAll('#pl-abecedario-rapido [data-letra-ap]').forEach(btn => {
+    const l = btn.getAttribute('data-letra-ap');
+    const activo = letraApellidoPaseLista === l;
+    btn.classList.toggle('btn-morado', activo);
+    btn.classList.toggle('btn-gris', !activo);
+  });
+
+  const lbl = document.getElementById('pl-rango-apellido-activo');
+  if (lbl) {
+    if (letraApellidoPaseLista) {
+      lbl.textContent = `Inicial "${letraApellidoPaseLista}"`;
+    } else if (rangoApellidoPaseLista && rangoApellidoPaseLista !== 'ALL') {
+      lbl.textContent = `Rango ${rangoApellidoPaseLista}`;
+    } else {
+      lbl.textContent = 'Todas (A–Z)';
+    }
+  }
+}
+
+function seleccionarRangoApellidoPaseLista(rango) {
+  letraApellidoPaseLista = '';
+  rangoApellidoPaseLista = rango || 'ALL';
+  actualizarUIControlesApellidoPaseLista();
+  renderizarPaseLista();
+}
+
+function seleccionarLetraApellidoPaseLista(letra) {
+  const l = String(letra || '').toUpperCase();
+  if (letraApellidoPaseLista === l) {
+    letraApellidoPaseLista = '';
+    rangoApellidoPaseLista = 'ALL';
+  } else {
+    letraApellidoPaseLista = l;
+    rangoApellidoPaseLista = 'LETRA';
+  }
+  actualizarUIControlesApellidoPaseLista();
+  renderizarPaseLista();
+}
+
+function coincideFiltroApellidoPaseLista(nombreCompleto) {
+  const limpio = quitarAcentosPreservandoEnie(String(nombreCompleto || '')).trim().toUpperCase();
+  if (!limpio) return true;
+  const primeraLetra = limpio.charAt(0);
+
+  if (letraApellidoPaseLista) {
+    return primeraLetra === letraApellidoPaseLista;
+  }
+
+  if (!rangoApellidoPaseLista || rangoApellidoPaseLista === 'ALL') {
+    return true;
+  }
+
+  const mapasRango = {
+    'A-F': ['A', 'B', 'C', 'D', 'E', 'F'],
+    'G-L': ['G', 'H', 'I', 'J', 'K', 'L'],
+    'M-R': ['M', 'N', 'Ñ', 'O', 'P', 'Q', 'R'],
+    'S-Z': ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z']
+  };
+  const permitidas = mapasRango[rangoApellidoPaseLista];
+  if (!permitidas) return true;
+  return permitidas.includes(primeraLetra);
 }
 
 function aplicarPendientesOfflineEnCacheSimpatizantes(listaServidor) {
@@ -154,7 +240,6 @@ function refrescarFlujoOperadorCasilla() {
 
   const casillaActiva = leerCasillaActivaOperador();
   if (!casillaActiva) {
-    // Paso 1 bloqueante: no puede ver la lista hasta abrir su casilla
     if (cardApertura) cardApertura.classList.remove('oculto');
     if (cardBarraActiva) cardBarraActiva.classList.add('oculto');
     if (bloqueLista) bloqueLista.classList.add('oculto');
@@ -172,7 +257,6 @@ function refrescarFlujoOperadorCasilla() {
     return;
   }
 
-  // Casilla abierta: mostrar barra activa y pestañas de operación
   if (cardApertura) cardApertura.classList.add('oculto');
   if (cardBarraActiva) cardBarraActiva.classList.remove('oculto');
 
@@ -207,9 +291,11 @@ async function guardarAperturaCasillaOperador(e) {
   const ubicacion = String(document.getElementById('pl-ap-ubicacion')?.value || '').trim().toUpperCase();
 
   if (!seccion || seccion === '0000' || !ubicacion) {
-    mostrarEstadoINE('votoExterno', 'Completa la ubicación de la casilla para abrirla.', 'alerta');
+    alert('Completa la ubicación de la casilla para abrirla.');
     return;
   }
+
+  const evObj = typeof obtenerEvidenciaAdjunta === 'function' ? obtenerEvidenciaAdjunta('apertura_pl') : null;
 
   const payload = {
     seccion,
@@ -220,7 +306,9 @@ async function guardarAperturaCasillaOperador(e) {
     rc_nombre: String(document.getElementById('pl-ap-rc')?.value || '').trim().toUpperCase(),
     rg_nombre: String(document.getElementById('pl-ap-rg')?.value || '').trim().toUpperCase(),
     ubicacion,
-    observaciones: String(document.getElementById('pl-ap-obs')?.value || '').trim()
+    observaciones: String(document.getElementById('pl-ap-obs')?.value || '').trim(),
+    evidencia_foto: evObj?.foto || '',
+    evidencia_nombre: evObj?.nombre || ''
   };
 
   try {
@@ -235,6 +323,7 @@ async function guardarAperturaCasillaOperador(e) {
       return;
     }
 
+    if (typeof limpiarFotoEvidencia === 'function') limpiarFotoEvidencia('apertura_pl');
     guardarCasillaActivaOperador({
       id: data.registro?.id || null,
       seccion,
@@ -257,6 +346,7 @@ async function guardarAperturaCasillaOperador(e) {
         method: 'POST',
         body: payload
       });
+      if (typeof limpiarFotoEvidencia === 'function') limpiarFotoEvidencia('apertura_pl');
       guardarCasillaActivaOperador({
         id: null,
         seccion,
@@ -544,6 +634,8 @@ function obtenerPaseListaFiltrado() {
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
 
   return cacheSimpatizantes.filter(s => {
+    if (!coincideFiltroApellidoPaseLista(s.nombre)) return false;
+
     if (esPaseLista()) {
       if (usuarioActual.seccion_asignada && String(s.seccion) !== String(usuarioActual.seccion_asignada)) {
         return false;
@@ -568,6 +660,8 @@ function obtenerPaseListaFiltrado() {
 }
 
 function renderizarPaseLista() {
+  actualizarUIControlesApellidoPaseLista();
+
   const tbody = document.getElementById('tabla-pase-lista-body');
   if (!tbody) return;
 
@@ -603,7 +697,7 @@ function renderizarPaseLista() {
   if (soloBasicoPaseLista) {
     const fNom = quitarAcentosPreservandoEnie(document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
     const secFija = String(usuarioActual.seccion_asignada || '');
-    const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}`);
+    const meta = paginarLista('paseLista', filtrados, `${secFija}|${fNom}|${rangoApellidoPaseLista}|${letraApellidoPaseLista}`);
 
     tbody.innerHTML = meta.itemsPagina.map(s => `
       <tr>
@@ -646,7 +740,7 @@ function renderizarPaseLista() {
   const fNom = quitarAcentosPreservandoEnie(document.getElementById('pl-filtro-nombre')?.value || '').trim().toUpperCase();
   const fOrig = document.getElementById('pl-filtro-origen')?.value || 'todos';
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
-  const meta = paginarLista('paseLista', filtrados, `${fSec}|${fNom}|${fOrig}|${fEst}`);
+  const meta = paginarLista('paseLista', filtrados, `${fSec}|${fNom}|${fOrig}|${fEst}|${rangoApellidoPaseLista}|${letraApellidoPaseLista}`);
 
   tbody.innerHTML = meta.itemsPagina.map(s => {
     const esLocalOffline = String(s.id).startsWith('offline_');

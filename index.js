@@ -76,6 +76,13 @@ function normalizarCasillaTipo(tipo) {
   return limpio || 'B1';
 }
 
+function normalizarEvidenciaFoto(fotoRaw) {
+  const txt = String(fotoRaw || '').trim();
+  if (!txt) return '';
+  if (txt.startsWith('data:image/')) return txt;
+  return '';
+}
+
 function normalizarListaZonas(zonasRaw, zonaFallback) {
   let arr = [];
   if (Array.isArray(zonasRaw)) {
@@ -407,9 +414,14 @@ async function inicializarTablasJornada() {
       hora_instalacion VARCHAR(20) DEFAULT '',
       hora_cierre VARCHAR(20) DEFAULT '',
       observaciones TEXT DEFAULT '',
+      evidencia_foto TEXT DEFAULT '',
+      evidencia_nombre VARCHAR(160) DEFAULT '',
       actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(seccion, tipo)
     );
+
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_foto TEXT DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_nombre VARCHAR(160) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS jornada_incidencias (
       id SERIAL PRIMARY KEY,
@@ -421,10 +433,14 @@ async function inicializarTablasJornada() {
       escrito_protesta BOOLEAN DEFAULT FALSE,
       estado VARCHAR(20) NOT NULL DEFAULT 'ABIERTA',
       reportado_por VARCHAR(120) DEFAULT '',
+      evidencia_foto TEXT DEFAULT '',
+      evidencia_nombre VARCHAR(160) DEFAULT '',
       creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
     ALTER TABLE jornada_incidencias ADD COLUMN IF NOT EXISTS casilla_tipo VARCHAR(10) DEFAULT 'B1';
+    ALTER TABLE jornada_incidencias ADD COLUMN IF NOT EXISTS evidencia_foto TEXT DEFAULT '';
+    ALTER TABLE jornada_incidencias ADD COLUMN IF NOT EXISTS evidencia_nombre VARCHAR(160) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS jornada_actas (
       id SERIAL PRIMARY KEY,
@@ -438,9 +454,14 @@ async function inicializarTablasJornada() {
       folio_acta VARCHAR(60) DEFAULT '',
       validada BOOLEAN DEFAULT FALSE,
       capturado_por VARCHAR(120) DEFAULT '',
+      evidencia_foto TEXT DEFAULT '',
+      evidencia_nombre VARCHAR(160) DEFAULT '',
       capturado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(seccion, casilla_tipo, eleccion)
     );
+
+    ALTER TABLE jornada_actas ADD COLUMN IF NOT EXISTS evidencia_foto TEXT DEFAULT '';
+    ALTER TABLE jornada_actas ADD COLUMN IF NOT EXISTS evidencia_nombre VARCHAR(160) DEFAULT '';
 
     CREATE INDEX IF NOT EXISTS idx_je_casillas_sec ON jornada_casillas(seccion);
     CREATE INDEX IF NOT EXISTS idx_je_incidencias_sec ON jornada_incidencias(seccion);
@@ -1939,7 +1960,7 @@ app.delete('/api/estructura/:id', async (req, res) => {
 });
 
 // ==========================================
-// JORNADA ELECTORAL: CASILLAS, INCIDENCIAS Y CÓMPUTO DE ACTAS
+// JORNADA ELECTORAL: CASILLAS, INCIDENCIAS Y CÓMPUTO DE ACTAS (CON EVIDENCIA FOTOGRÁFICA)
 // ==========================================
 app.get('/api/jornada/casillas', async (_req, res) => {
   try {
@@ -1967,6 +1988,8 @@ app.post('/api/jornada/casillas', async (req, res) => {
     const hora_instalacion = String(req.body.hora_instalacion || '').trim();
     const hora_cierre = String(req.body.hora_cierre || '').trim();
     const observaciones = String(req.body.observaciones || '').trim();
+    const evidencia_foto = normalizarEvidenciaFoto(req.body.evidencia_foto || '');
+    const evidencia_nombre = String(req.body.evidencia_nombre || '').trim().slice(0, 150);
 
     if (!seccion || !SECCIONES_CUNDUACAN.has(seccion)) {
       return res.status(400).json({ error: 'Indica una sección electoral válida de Cunduacán.' });
@@ -1974,20 +1997,22 @@ app.post('/api/jornada/casillas', async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO jornada_casillas
-        (seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, actualizado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
+        (seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre, actualizado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CURRENT_TIMESTAMP)
        ON CONFLICT (seccion, tipo) DO UPDATE SET
-         ubicacion = EXCLUDED.ubicacion,
-         lista_nominal = EXCLUDED.lista_nominal,
-         rc_nombre = EXCLUDED.rc_nombre,
-         rg_nombre = EXCLUDED.rg_nombre,
+         ubicacion = CASE WHEN EXCLUDED.ubicacion <> '' THEN EXCLUDED.ubicacion ELSE jornada_casillas.ubicacion END,
+         lista_nominal = CASE WHEN EXCLUDED.lista_nominal > 0 THEN EXCLUDED.lista_nominal ELSE jornada_casillas.lista_nominal END,
+         rc_nombre = CASE WHEN EXCLUDED.rc_nombre <> '' THEN EXCLUDED.rc_nombre ELSE jornada_casillas.rc_nombre END,
+         rg_nombre = CASE WHEN EXCLUDED.rg_nombre <> '' THEN EXCLUDED.rg_nombre ELSE jornada_casillas.rg_nombre END,
          estado = EXCLUDED.estado,
          hora_instalacion = CASE WHEN EXCLUDED.hora_instalacion <> '' THEN EXCLUDED.hora_instalacion ELSE jornada_casillas.hora_instalacion END,
          hora_cierre = CASE WHEN EXCLUDED.hora_cierre <> '' THEN EXCLUDED.hora_cierre ELSE jornada_casillas.hora_cierre END,
-         observaciones = EXCLUDED.observaciones,
+         observaciones = CASE WHEN EXCLUDED.observaciones <> '' THEN EXCLUDED.observaciones ELSE jornada_casillas.observaciones END,
+         evidencia_foto = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_foto ELSE jornada_casillas.evidencia_foto END,
+         evidencia_nombre = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_nombre ELSE jornada_casillas.evidencia_nombre END,
          actualizado_en = CURRENT_TIMESTAMP
        RETURNING *`,
-      [seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones]
+      [seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre]
     );
 
     res.status(201).json({ ok: true, registro: result.rows[0] });
@@ -2071,6 +2096,8 @@ app.post('/api/jornada/incidencias', async (req, res) => {
       ? normalizarTexto(req.body.estado)
       : 'ABIERTA';
     const reportado_por = String(req.body.reportado_por || '').trim();
+    const evidencia_foto = normalizarEvidenciaFoto(req.body.evidencia_foto || '');
+    const evidencia_nombre = String(req.body.evidencia_nombre || '').trim().slice(0, 150);
 
     if (!seccion || !SECCIONES_CUNDUACAN.has(seccion) || !descripcion) {
       return res.status(400).json({ error: 'Indica una sección válida de Cunduacán y la descripción de la incidencia.' });
@@ -2078,10 +2105,10 @@ app.post('/api/jornada/incidencias', async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO jornada_incidencias
-        (seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        (seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por, evidencia_foto, evidencia_nombre)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
-      [seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por]
+      [seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por, evidencia_foto, evidencia_nombre]
     );
 
     res.status(201).json({ ok: true, registro: result.rows[0] });
@@ -2137,6 +2164,8 @@ app.post('/api/jornada/actas', async (req, res) => {
     const folio_acta = normalizarTexto(req.body.folio_acta || '');
     const validada = Boolean(req.body.validada);
     const capturado_por = String(req.body.capturado_por || '').trim();
+    const evidencia_foto = normalizarEvidenciaFoto(req.body.evidencia_foto || '');
+    const evidencia_nombre = String(req.body.evidencia_nombre || '').trim().slice(0, 150);
 
     if (!seccion || !SECCIONES_CUNDUACAN.has(seccion)) {
       return res.status(400).json({ error: 'Indica una sección electoral válida de Cunduacán.' });
@@ -2144,8 +2173,8 @@ app.post('/api/jornada/actas', async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO jornada_actas
-        (seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por, capturado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
+        (seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por, evidencia_foto, evidencia_nombre, capturado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CURRENT_TIMESTAMP)
        ON CONFLICT (seccion, casilla_tipo, eleccion) DO UPDATE SET
          votos_propios = EXCLUDED.votos_propios,
          votos_oponentes = EXCLUDED.votos_oponentes,
@@ -2154,9 +2183,11 @@ app.post('/api/jornada/actas', async (req, res) => {
          folio_acta = EXCLUDED.folio_acta,
          validada = EXCLUDED.validada,
          capturado_por = EXCLUDED.capturado_por,
+         evidencia_foto = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_foto ELSE jornada_actas.evidencia_foto END,
+         evidencia_nombre = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_nombre ELSE jornada_actas.evidencia_nombre END,
          capturado_en = CURRENT_TIMESTAMP
        RETURNING *`,
-      [seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por]
+      [seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por, evidencia_foto, evidencia_nombre]
     );
 
     res.status(201).json({ ok: true, registro: result.rows[0] });

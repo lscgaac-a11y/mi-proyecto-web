@@ -60,6 +60,27 @@
   </div>
 
   <!-- ==========================================
+       MODAL VISOR DE EVIDENCIA FOTOGRÁFICA (IMPUGNACIONES / PRUEBAS)
+       ========================================== -->
+  <div id="modal-evidencia-foto" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarModalEvidenciaFoto()">
+    <div class="modal-card" style="max-width:740px; width:95%; max-height:92vh; overflow-y:auto;">
+      <div class="card-header-flex" style="margin-bottom:10px;">
+        <div>
+          <h3 id="ev-modal-titulo" style="margin:0; color:var(--morado-oscuro);">Evidencia Fotográfica de Jornada</h3>
+          <small id="ev-modal-meta" style="color:#6b7280; font-size:0.82rem;"></small>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <a id="ev-modal-descargar" class="btn btn-sm btn-verde" download="evidencia_jornada.jpg">⬇️ Descargar</a>
+          <button type="button" class="btn btn-sm btn-gris" onclick="cerrarModalEvidenciaFoto()">✕ Cerrar</button>
+        </div>
+      </div>
+      <div style="background:#111827; border-radius:10px; padding:10px; text-align:center;">
+        <img id="ev-modal-img" src="" alt="Evidencia" style="max-width:100%; max-height:68vh; border-radius:8px; object-fit:contain;" />
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
        MODAL DETALLE Y GRÁFICA POR SECCIÓN
        ========================================== -->
   <div id="modal-detalle-seccion" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarDetalleSeccion()">
@@ -467,6 +488,15 @@
               <label for="pl-ap-obs">Observaciones de Apertura</label>
               <input type="text" id="pl-ap-obs" autocomplete="off" placeholder="Boletas completas, funcionarios presentes, etc." />
             </div>
+            <div class="campo campo-completo">
+              <label for="pl-ap-foto">📷 Foto de Evidencia (Instalación / Lista / Mesa)</label>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <input type="file" id="pl-ap-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'apertura_pl')" />
+                <button type="button" id="btn-limpiar-foto-apertura_pl" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('apertura_pl')">✕ Quitar foto</button>
+              </div>
+              <span id="estado-foto-apertura_pl" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta (opcional para respaldo de impugnación)</span>
+              <img id="preview-foto-apertura_pl" class="oculto" alt="Vista previa apertura" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+            </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-verde">✓ Confirmar Apertura y Desbloquear Lista</button>
             </div>
@@ -521,9 +551,26 @@
               </div>
             </div>
 
+            <!-- FILTRO RÁPIDO POR APELLIDO / RANGO DE LETRAS (APOYO CASILLAS CONTIGUAS) -->
+            <div id="pl-filtro-apellido-rapido" class="no-print" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:10px; margin-bottom:10px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                <span style="font-size:0.82rem; font-weight:700; color:var(--morado-oscuro);">
+                  🔤 Filtro rápido por inicial / rango de apellido: <span id="pl-rango-apellido-activo" style="color:var(--morado-principal);">Todas (A–Z)</span>
+                </span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-morado" data-rango-ap="ALL" onclick="seleccionarRangoApellidoPaseLista('ALL')">Todas</button>
+                  <button type="button" class="btn btn-sm btn-gris" data-rango-ap="A-F" onclick="seleccionarRangoApellidoPaseLista('A-F')">A–F</button>
+                  <button type="button" class="btn btn-sm btn-gris" data-rango-ap="G-L" onclick="seleccionarRangoApellidoPaseLista('G-L')">G–L</button>
+                  <button type="button" class="btn btn-sm btn-gris" data-rango-ap="M-R" onclick="seleccionarRangoApellidoPaseLista('M-R')">M–R</button>
+                  <button type="button" class="btn btn-sm btn-gris" data-rango-ap="S-Z" onclick="seleccionarRangoApellidoPaseLista('S-Z')">S–Z</button>
+                </div>
+              </div>
+              <div id="pl-abecedario-rapido" style="display:flex; gap:4px; flex-wrap:wrap;"></div>
+            </div>
+
             <div class="filtros-bar no-print">
               <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
-              <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre (sin acentos)..." oninput="renderizarPaseLista()" />
+              <input type="text" id="pl-filtro-nombre" placeholder="Buscar por apellido o nombre (sin acentos)..." oninput="renderizarPaseLista()" />
               <select id="pl-filtro-origen" onchange="renderizarPaseLista()">
                 <option value="todos">Todos (Nuestros y Externos)</option>
                 <option value="propios">Solo Nuestros (En Lista)</option>
@@ -600,6 +647,15 @@
               <input type="checkbox" id="pl-inc-protesta" style="width:18px; height:18px;" />
               <label for="pl-inc-protesta" style="margin:0;">Se presentó Escrito de Protesta</label>
             </div>
+            <div class="campo campo-completo">
+              <label for="pl-inc-foto">📷 Foto de Evidencia (Hechos / Protesta / Casilla)</label>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <input type="file" id="pl-inc-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'incidencia_pl')" />
+                <button type="button" id="btn-limpiar-foto-incidencia_pl" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('incidencia_pl')">✕ Quitar foto</button>
+              </div>
+              <span id="estado-foto-incidencia_pl" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
+              <img id="preview-foto-incidencia_pl" class="oculto" alt="Vista previa incidencia" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+            </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-rojo">🚨 Guardar Incidencia</button>
             </div>
@@ -643,6 +699,15 @@
             <div class="campo">
               <label for="pl-act-sobrantes">Boletas Sobrantes</label>
               <input type="number" id="pl-act-sobrantes" min="0" value="0" />
+            </div>
+            <div class="campo campo-completo">
+              <label for="pl-act-foto">📷 Foto de Evidencia (Acta de Escrutinio y Cómputo / Sábana)</label>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <input type="file" id="pl-act-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'acta_pl')" />
+                <button type="button" id="btn-limpiar-foto-acta_pl" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('acta_pl')">✕ Quitar foto</button>
+              </div>
+              <span id="estado-foto-acta_pl" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta (recomendado conservar foto del acta/sábana)</span>
+              <img id="preview-foto-acta_pl" class="oculto" alt="Vista previa acta" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
             </div>
             <div class="campo campo-completo">
               <div id="pl-comparativa-box" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:12px; font-size:0.88rem; color:var(--morado-oscuro);">
@@ -1215,6 +1280,15 @@
                 <label for="je-cas-obs">Observaciones</label>
                 <input type="text" id="je-cas-obs" autocomplete="off" placeholder="Notas de apertura, funcionarios o traslado" />
               </div>
+              <div class="campo campo-completo">
+                <label for="je-cas-foto">📷 Foto de Evidencia (Casilla / Apertura)</label>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <input type="file" id="je-cas-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'casilla_je')" />
+                  <button type="button" id="btn-limpiar-foto-casilla_je" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('casilla_je')">✕ Quitar foto</button>
+                </div>
+                <span id="estado-foto-casilla_je" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
+                <img id="preview-foto-casilla_je" class="oculto" alt="Vista previa casilla" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+              </div>
               <div class="campo-acciones">
                 <button type="submit" class="btn btn-morado">💾 Guardar Casilla</button>
               </div>
@@ -1245,6 +1319,7 @@
                     <th>Horarios</th>
                     <th>RC / RG</th>
                     <th>Ubicación</th>
+                    <th>Evidencia</th>
                     <th class="no-print">Acciones</th>
                   </tr>
                 </thead>
@@ -1300,6 +1375,15 @@
                 <input type="checkbox" id="je-inc-protesta" style="width:18px; height:18px;" />
                 <label for="je-inc-protesta" style="margin:0;">Se presentó Escrito de Protesta</label>
               </div>
+              <div class="campo campo-completo">
+                <label for="je-inc-foto">📷 Foto de Evidencia (Prueba / Protesta / Hechos)</label>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <input type="file" id="je-inc-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'incidencia_je')" />
+                  <button type="button" id="btn-limpiar-foto-incidencia_je" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('incidencia_je')">✕ Quitar foto</button>
+                </div>
+                <span id="estado-foto-incidencia_je" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
+                <img id="preview-foto-incidencia_je" class="oculto" alt="Vista previa incidencia" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+              </div>
               <div class="campo-acciones">
                 <button type="submit" class="btn btn-rojo">🚨 Registrar Incidencia</button>
               </div>
@@ -1330,6 +1414,7 @@
                     <th>Tipo</th>
                     <th>Descripción</th>
                     <th>Protesta</th>
+                    <th>Evidencia</th>
                     <th class="no-print">Acción</th>
                   </tr>
                 </thead>
@@ -1387,6 +1472,15 @@
                 <label for="je-act-sobrantes">Boletas Sobrantes</label>
                 <input type="number" id="je-act-sobrantes" min="0" value="0" />
               </div>
+              <div class="campo campo-completo">
+                <label for="je-act-foto">📷 Foto de Evidencia (Acta de Escrutinio / Sábana)</label>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <input type="file" id="je-act-foto" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'acta_je')" />
+                  <button type="button" id="btn-limpiar-foto-acta_je" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('acta_je')">✕ Quitar foto</button>
+                </div>
+                <span id="estado-foto-acta_je" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
+                <img id="preview-foto-acta_je" class="oculto" alt="Vista previa acta" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+              </div>
               <div class="campo-acciones">
                 <button type="submit" class="btn btn-verde">📊 Guardar Acta</button>
               </div>
@@ -1412,6 +1506,7 @@
                     <th>Oponentes</th>
                     <th>Nulos</th>
                     <th>Total Votos</th>
+                    <th>Evidencia</th>
                     <th class="no-print">Validación</th>
                   </tr>
                 </thead>
