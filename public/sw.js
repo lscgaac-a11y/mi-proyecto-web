@@ -1,4 +1,4 @@
-const CACHE_NAME = 'territorial-cunduacan-v1';
+const CACHE_NAME = 'territorial-cunduacan-v2';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -11,7 +11,8 @@ const APP_SHELL_ASSETS = [
   '/js/zonas.js',
   '/js/estructura.js',
   '/js/mi-zona.js',
-  '/js/usuarios.js'
+  '/js/usuarios.js',
+  '/js/jornada.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -49,7 +50,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Las llamadas a la API siempre van a red o fallan para que la app use su caché/cola offline
+  // Las llamadas a la API van a red o fallan para usar caché local y cola offline
   if (url.pathname.startsWith('/api/')) {
     return;
   }

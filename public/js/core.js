@@ -285,6 +285,7 @@ async function sincronizarColaOffline(mostrarAviso = false) {
   if (sincronizadosOk > 0 || descartadosPorDuplicado > 0) {
     if (typeof cargarSimpatizantes === 'function') await cargarSimpatizantes();
     if (typeof cargarPromotores === 'function') await cargarPromotores();
+    if (typeof cargarJornadaElectoral === 'function') await cargarJornadaElectoral();
     if (esSuperUsuario() && typeof cargarAvances === 'function') await cargarAvances();
   }
 
@@ -980,6 +981,9 @@ function navegarA(idSeccion, titulo) {
   if (idSeccion === 'sec-mi-zona') {
     cargarMiZona();
   }
+  if (idSeccion === 'sec-jornada' && typeof cargarJornadaElectoral === 'function') {
+    cargarJornadaElectoral();
+  }
   if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
 }
 
@@ -1193,7 +1197,8 @@ async function cargarTodo() {
     cargarPromotores(),
     cargarEstructura(),
     cargarZonasConfig(),
-    verificarEstadoGeoJSON()
+    verificarEstadoGeoJSON(),
+    typeof cargarJornadaElectoral === 'function' ? cargarJornadaElectoral() : Promise.resolve()
   ]);
   alCambiarZonaConfig();
   alCambiarRolEstructura();

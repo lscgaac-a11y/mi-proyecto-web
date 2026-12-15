@@ -156,6 +156,9 @@
         <button type="button" id="menu-mi-zona" class="menu-item" data-vista="sec-mi-zona" onclick="navegarA('sec-mi-zona', 'Mi Zona · Estructura y Cartografía')">
           🧭 Mi Zona y Mapa
         </button>
+        <button type="button" id="menu-jornada" class="menu-item" data-vista="sec-jornada" onclick="navegarA('sec-jornada', 'Jornada Electoral')">
+          🗳️ Jornada Electoral
+        </button>
         <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios y Equipo')">
           🔐 Usuarios y Equipo
         </button>
@@ -964,6 +967,298 @@
       </section>
 
       <!-- ==========================================
+           5D. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS Y CÓMPUTO DE ACTAS)
+           ========================================== -->
+      <section id="sec-jornada" class="vista-seccion oculto">
+        <div class="grid-kpi">
+          <div class="kpi-card">
+            <span class="kpi-label">Casillas Instaladas</span>
+            <span id="je-kpi-instaladas" class="kpi-valor">0 / 0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Casillas Cerradas</span>
+            <span id="je-kpi-cerradas" class="kpi-valor">0 / 0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Incidencias Abiertas</span>
+            <span id="je-kpi-incidencias" class="kpi-valor" style="color:#ea580c;">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Votos en Actas</span>
+            <span id="je-kpi-votos" class="kpi-valor verde">0</span>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" id="je-tab-btn-casillas" class="btn btn-morado" onclick="cambiarTabJornada('casillas')">🏛️ Casillas y Apertura</button>
+            <button type="button" id="je-tab-btn-incidencias" class="btn btn-gris" onclick="cambiarTabJornada('incidencias')">🚨 Incidencias en Vivo</button>
+            <button type="button" id="je-tab-btn-actas" class="btn btn-gris" onclick="cambiarTabJornada('actas')">📊 Cómputo de Actas</button>
+          </div>
+        </div>
+
+        <!-- SUBVISTA 1: CASILLAS Y APERTURA -->
+        <div id="je-panel-casillas">
+          <div class="card">
+            <h3>Registrar / Actualizar Casilla</h3>
+            <form id="form-je-casilla" class="form-grid" autocomplete="off">
+              <div class="campo">
+                <label for="je-cas-seccion">Sección (4 dígitos) *</label>
+                <input type="text" id="je-cas-seccion" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-tipo">Tipo de Casilla</label>
+                <select id="je-cas-tipo">
+                  <option value="B1">B1 (Básica 1)</option>
+                  <option value="C1">C1 (Contigua 1)</option>
+                  <option value="C2">C2 (Contigua 2)</option>
+                  <option value="C3">C3 (Contigua 3)</option>
+                  <option value="E1">E1 (Extraordinaria 1)</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-cas-estado">Estado</label>
+                <select id="je-cas-estado">
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="INSTALADA">INSTALADA</option>
+                  <option value="CERRADA">CERRADA</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-cas-lista">Lista Nominal</label>
+                <input type="number" id="je-cas-lista" min="0" placeholder="650" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-rc">Representante de Casilla (RC)</label>
+                <input type="text" id="je-cas-rc" autocomplete="off" placeholder="NOMBRE DEL RC" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-rg">Representante General (RG)</label>
+                <input type="text" id="je-cas-rg" autocomplete="off" placeholder="NOMBRE DEL RG" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-hora-inst">Hora Instalación</label>
+                <input type="text" id="je-cas-hora-inst" autocomplete="off" placeholder="07:45" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-hora-cie">Hora Cierre</label>
+                <input type="text" id="je-cas-hora-cie" autocomplete="off" placeholder="18:05" />
+              </div>
+              <div class="campo campo-completo">
+                <label for="je-cas-ubicacion">Ubicación / Domicilio de Casilla</label>
+                <input type="text" id="je-cas-ubicacion" autocomplete="off" placeholder="ESCUELA PRIMARIA / DOMICILIO" />
+              </div>
+              <div class="campo campo-completo">
+                <label for="je-cas-obs">Observaciones</label>
+                <input type="text" id="je-cas-obs" autocomplete="off" placeholder="Notas de apertura, funcionarios o traslado" />
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" class="btn btn-morado">💾 Guardar Casilla</button>
+              </div>
+            </form>
+            <div id="je-estado-casilla" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-flex">
+              <h3>Control de Casillas (<span id="je-contador-casillas">0</span>)</h3>
+              <div class="filtros-bar no-print" style="margin:0;">
+                <input type="text" id="je-filtro-cas-seccion" maxlength="4" placeholder="Filtrar sección..." oninput="renderizarCasillasJornada()" />
+                <select id="je-filtro-cas-estado" onchange="renderizarCasillasJornada()">
+                  <option value="todos">Todos los estados</option>
+                  <option value="PENDIENTE">Pendiente</option>
+                  <option value="INSTALADA">Instalada</option>
+                  <option value="CERRADA">Cerrada</option>
+                </select>
+              </div>
+            </div>
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sección</th>
+                    <th>Casilla</th>
+                    <th>Estado</th>
+                    <th>Horarios</th>
+                    <th>RC / RG</th>
+                    <th>Ubicación</th>
+                    <th class="no-print">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="je-tabla-casillas-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBVISTA 2: INCIDENCIAS EN VIVO -->
+        <div id="je-panel-incidencias" class="oculto">
+          <div class="card">
+            <h3>Reportar Incidencia de Jornada</h3>
+            <form id="form-je-incidencia" class="form-grid" autocomplete="off">
+              <div class="campo">
+                <label for="je-inc-seccion">Sección *</label>
+                <input type="text" id="je-inc-seccion" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" />
+              </div>
+              <div class="campo">
+                <label for="je-inc-casilla">Casilla</label>
+                <select id="je-inc-casilla">
+                  <option value="B1">B1</option>
+                  <option value="C1">C1</option>
+                  <option value="C2">C2</option>
+                  <option value="C3">C3</option>
+                  <option value="E1">E1</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-inc-tipo">Tipo de Incidencia</label>
+                <select id="je-inc-tipo">
+                  <option value="INSTALACION TARDIA">Instalación tardía</option>
+                  <option value="AUSENCIA FUNCIONARIOS">Ausencia de funcionarios</option>
+                  <option value="PROPAGANDA O COACCION">Propaganda o coacción</option>
+                  <option value="IMPEDIMENTO A REPRESENTANTES">Impedimento a RC/RG</option>
+                  <option value="SUSPENSION DE VOTACION">Suspensión de votación</option>
+                  <option value="OTRA INCIDENCIA">Otra incidencia</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-inc-gravedad">Gravedad</label>
+                <select id="je-inc-gravedad">
+                  <option value="BAJA">BAJA</option>
+                  <option value="MEDIA" selected>MEDIA</option>
+                  <option value="ALTA">ALTA</option>
+                </select>
+              </div>
+              <div class="campo campo-completo">
+                <label for="je-inc-descripcion">Descripción de los Hechos *</label>
+                <input type="text" id="je-inc-descripcion" required autocomplete="off" placeholder="Describe qué ocurrió, hora aproximada y personas involucradas" />
+              </div>
+              <div class="campo" style="display:flex; align-items:center; gap:8px;">
+                <input type="checkbox" id="je-inc-protesta" style="width:18px; height:18px;" />
+                <label for="je-inc-protesta" style="margin:0;">Se presentó Escrito de Protesta</label>
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" class="btn btn-rojo">🚨 Registrar Incidencia</button>
+              </div>
+            </form>
+            <div id="je-estado-incidencia" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-flex">
+              <h3>Bitácora de Incidencias (<span id="je-contador-incidencias">0</span>)</h3>
+              <div class="filtros-bar no-print" style="margin:0;">
+                <input type="text" id="je-filtro-inc-seccion" maxlength="4" placeholder="Filtrar sección..." oninput="renderizarIncidenciasJornada()" />
+                <select id="je-filtro-inc-estado" onchange="renderizarIncidenciasJornada()">
+                  <option value="todos">Todos los estados</option>
+                  <option value="ABIERTA">Abierta</option>
+                  <option value="EN_ATENCION">En atención</option>
+                  <option value="RESUELTA">Resuelta</option>
+                </select>
+              </div>
+            </div>
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Estado</th>
+                    <th>Gravedad</th>
+                    <th>Sección / Casilla</th>
+                    <th>Tipo</th>
+                    <th>Descripción</th>
+                    <th>Protesta</th>
+                    <th class="no-print">Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="je-tabla-incidencias-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBVISTA 3: CÓMPUTO DE ACTAS -->
+        <div id="je-panel-actas" class="oculto">
+          <div class="card">
+            <h3>Capturar Resultado de Acta / Sábana</h3>
+            <form id="form-je-acta" class="form-grid" autocomplete="off">
+              <div class="campo">
+                <label for="je-act-seccion">Sección *</label>
+                <input type="text" id="je-act-seccion" list="lista-secciones-cunduacan" maxlength="4" required autocomplete="off" placeholder="Ej. 0615" />
+              </div>
+              <div class="campo">
+                <label for="je-act-casilla">Casilla</label>
+                <select id="je-act-casilla">
+                  <option value="B1">B1</option>
+                  <option value="C1">C1</option>
+                  <option value="C2">C2</option>
+                  <option value="C3">C3</option>
+                  <option value="E1">E1</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-act-eleccion">Elección</label>
+                <select id="je-act-eleccion">
+                  <option value="MUNICIPAL">MUNICIPAL</option>
+                  <option value="DISTRITO LOCAL">DISTRITO LOCAL</option>
+                  <option value="DISTRITO FEDERAL">DISTRITO FEDERAL</option>
+                  <option value="GUBERNATURA">GUBERNATURA</option>
+                </select>
+              </div>
+              <div class="campo">
+                <label for="je-act-folio">Folio de Acta</label>
+                <input type="text" id="je-act-folio" autocomplete="off" placeholder="ACTA-001" />
+              </div>
+              <div class="campo">
+                <label for="je-act-propios">Votos Propios / Coalición *</label>
+                <input type="number" id="je-act-propios" min="0" value="0" required />
+              </div>
+              <div class="campo">
+                <label for="je-act-oponentes">Votos Oponentes (Suma) *</label>
+                <input type="number" id="je-act-oponentes" min="0" value="0" required />
+              </div>
+              <div class="campo">
+                <label for="je-act-nulos">Votos Nulos *</label>
+                <input type="number" id="je-act-nulos" min="0" value="0" required />
+              </div>
+              <div class="campo">
+                <label for="je-act-sobrantes">Boletas Sobrantes</label>
+                <input type="number" id="je-act-sobrantes" min="0" value="0" />
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" class="btn btn-verde">📊 Guardar Acta</button>
+              </div>
+            </form>
+            <div id="je-estado-acta" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-flex">
+              <h3>Cómputo Capturado (<span id="je-contador-actas">0</span>)</h3>
+              <div class="filtros-bar no-print" style="margin:0;">
+                <input type="text" id="je-filtro-act-seccion" maxlength="4" placeholder="Filtrar sección..." oninput="renderizarActasJornada()" />
+              </div>
+            </div>
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sección / Casilla</th>
+                    <th>Elección</th>
+                    <th>Propios</th>
+                    <th>Oponentes</th>
+                    <th>Nulos</th>
+                    <th>Total Votos</th>
+                    <th class="no-print">Validación</th>
+                  </tr>
+                </thead>
+                <tbody id="je-tabla-actas-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
            6. USUARIOS Y EQUIPO
            ========================================== -->
       <section id="sec-usuarios" class="vista-seccion oculto">
@@ -1037,5 +1332,6 @@
   <script src="js/estructura.js"></script>
   <script src="js/mi-zona.js"></script>
   <script src="js/usuarios.js"></script>
+  <script src="js/jornada.js"></script>
 </body>
 </html>

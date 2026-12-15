@@ -386,6 +386,62 @@ async function generarRapidoConReintentos(ai, solicitud, maxIntentos = 3) {
 }
 
 // ==========================================
+// JORNADA ELECTORAL: TABLAS POSTGRESQL
+// ==========================================
+async function inicializarTablasJornada() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS jornada_casillas (
+      id SERIAL PRIMARY KEY,
+      seccion VARCHAR(10) NOT NULL,
+      tipo VARCHAR(10) NOT NULL DEFAULT 'B1',
+      ubicacion TEXT DEFAULT '',
+      lista_nominal INTEGER DEFAULT 0,
+      rc_nombre VARCHAR(160) DEFAULT '',
+      rg_nombre VARCHAR(160) DEFAULT '',
+      estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
+      hora_instalacion VARCHAR(20) DEFAULT '',
+      hora_cierre VARCHAR(20) DEFAULT '',
+      observaciones TEXT DEFAULT '',
+      actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(seccion, tipo)
+    );
+
+    CREATE TABLE IF NOT EXISTS jornada_incidencias (
+      id SERIAL PRIMARY KEY,
+      seccion VARCHAR(10) NOT NULL,
+      casilla_tipo VARCHAR(10) DEFAULT 'B1',
+      tipo VARCHAR(80) NOT NULL,
+      gravedad VARCHAR(20) NOT NULL DEFAULT 'MEDIA',
+      descripcion TEXT NOT NULL,
+      escrito_protesta BOOLEAN DEFAULT FALSE,
+      estado VARCHAR(20) NOT NULL DEFAULT 'ABIERTA',
+      reportado_por VARCHAR(120) DEFAULT '',
+      creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS jornada_actas (
+      id SERIAL PRIMARY KEY,
+      seccion VARCHAR(10) NOT NULL,
+      casilla_tipo VARCHAR(10) NOT NULL DEFAULT 'B1',
+      eleccion VARCHAR(80) NOT NULL DEFAULT 'MUNICIPAL',
+      votos_propios INTEGER NOT NULL DEFAULT 0,
+      votos_oponentes INTEGER NOT NULL DEFAULT 0,
+      votos_nulos INTEGER NOT NULL DEFAULT 0,
+      boletas_sobrantes INTEGER NOT NULL DEFAULT 0,
+      folio_acta VARCHAR(60) DEFAULT '',
+      validada BOOLEAN DEFAULT FALSE,
+      capturado_por VARCHAR(120) DEFAULT '',
+      capturado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(seccion, casilla_tipo, eleccion)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_je_casillas_sec ON jornada_casillas(seccion);
+    CREATE INDEX IF NOT EXISTS idx_je_incidencias_sec ON jornada_incidencias(seccion);
+    CREATE INDEX IF NOT EXISTS idx_je_actas_sec ON jornada_actas(seccion);
+  `);
+}
+
+// ==========================================
 // INICIALIZACIÓN Y MIGRACIÓN SEGURA DE TABLAS
 // ==========================================
 async function inicializarBD() {
@@ -496,6 +552,7 @@ async function inicializarBD() {
     ON CONFLICT (usuario) DO NOTHING;
   `);
 
+  await inicializarTablasJornada();
   await sincronizarTodaEstructuraASimpatizantes();
 }
 
@@ -815,7 +872,6 @@ app.get('/api/mi-zona/:zona', async (req, res) => {
       });
     }
 
-    // Incorporar cualquier ruta/sección ya capturada en estructura para esta zona
     todaEstructura.forEach(e => {
       if (Number(e.zona) !== zonaNum) return;
       if (e.rol === 'Coordinador de Ruta' && e.ruta) {
@@ -1858,6 +1914,252 @@ app.delete('/api/estructura/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al eliminar de estructura.' });
+  }
+});
+
+// ==========================================
+// JORNADA ELECTORAL: CASILLAS, INCIDENCIAS Y CÓMPUTO DE ACTAS
+// ==========================================
+app.get('/api/jornada/casillas', async (_req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM jornada_casillas ORDER BY seccion ASC, tipo ASC, id ASC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error GET /api/jornada/casillas:', err);
+    res.status(500).json({ error: 'Error al consultar casillas de la jornada.' });
+  }
+});
+
+app.post('/api/jornada/casillas', async (req, res) => {
+  try {
+    const seccion = normalizarSeccion(req.body.seccion);
+    const tipo = normalizarTexto(req.body.tipo || 'B1') || 'B1';
+    const ubicacion = normalizarTexto(req.body.ubicacion || '');
+    const lista_nominal = Math.max(0, Number(req.body.lista_nominal) || 0);
+    const rc_nombre = normalizarTexto(req.body.rc_nombre || '');
+    const rg_nombre = normalizarTexto(req.body.rg_nombre || '');
+    const estado = ['PENDIENTE', 'INSTALADA', 'CERRADA'].includes(normalizarTexto(req.body.estado))
+      ? normalizarTexto(req.body.estado)
+      : 'PENDIENTE';
+    const hora_instalacion = String(req.body.hora_instalacion || '').trim();
+    const hora_cierre = String(req.body.hora_cierre || '').trim();
+    const observaciones = String(req.body.observaciones || '').trim();
+
+    if (!seccion || !SECCIONES_CUNDUACAN.has(seccion)) {
+      return res.status(400).json({ error: 'Indica una sección electoral válida de Cunduacán.' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO jornada_casillas
+        (seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, actualizado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
+       ON CONFLICT (seccion, tipo) DO UPDATE SET
+         ubicacion = EXCLUDED.ubicacion,
+         lista_nominal = EXCLUDED.lista_nominal,
+         rc_nombre = EXCLUDED.rc_nombre,
+         rg_nombre = EXCLUDED.rg_nombre,
+         estado = EXCLUDED.estado,
+         hora_instalacion = CASE WHEN EXCLUDED.hora_instalacion <> '' THEN EXCLUDED.hora_instalacion ELSE jornada_casillas.hora_instalacion END,
+         hora_cierre = CASE WHEN EXCLUDED.hora_cierre <> '' THEN EXCLUDED.hora_cierre ELSE jornada_casillas.hora_cierre END,
+         observaciones = EXCLUDED.observaciones,
+         actualizado_en = CURRENT_TIMESTAMP
+       RETURNING *`,
+      [seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones]
+    );
+
+    res.status(201).json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error POST /api/jornada/casillas:', err);
+    res.status(500).json({ error: 'No se pudo guardar la casilla.' });
+  }
+});
+
+app.patch('/api/jornada/casillas/:id/estado', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const estado = normalizarTexto(req.body.estado);
+    if (!['PENDIENTE', 'INSTALADA', 'CERRADA'].includes(estado)) {
+      return res.status(400).json({ error: 'Estado de casilla no válido.' });
+    }
+
+    const horaActual = new Date().toLocaleTimeString('es-MX', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
+
+    const horaInst = String(req.body.hora_instalacion || '').trim() || (estado === 'INSTALADA' ? horaActual : '');
+    const horaCie = String(req.body.hora_cierre || '').trim() || (estado === 'CERRADA' ? horaActual : '');
+
+    const result = await pool.query(
+      `UPDATE jornada_casillas SET
+         estado = $1,
+         hora_instalacion = CASE WHEN $2 <> '' THEN $2 ELSE hora_instalacion END,
+         hora_cierre = CASE WHEN $3 <> '' THEN $3 ELSE hora_cierre END,
+         actualizado_en = CURRENT_TIMESTAMP
+       WHERE id = $4
+       RETURNING *`,
+      [estado, horaInst, horaCie, id]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Casilla no encontrada.' });
+    }
+    res.json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error PATCH /api/jornada/casillas/:id/estado:', err);
+    res.status(500).json({ error: 'No se pudo actualizar el estado de la casilla.' });
+  }
+});
+
+app.delete('/api/jornada/casillas/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM jornada_casillas WHERE id = $1', [Number(req.params.id)]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error DELETE /api/jornada/casillas/:id:', err);
+    res.status(500).json({ error: 'No se pudo eliminar la casilla.' });
+  }
+});
+
+app.get('/api/jornada/incidencias', async (_req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM jornada_incidencias ORDER BY creado_en DESC, id DESC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error GET /api/jornada/incidencias:', err);
+    res.status(500).json({ error: 'Error al consultar incidencias.' });
+  }
+});
+
+app.post('/api/jornada/incidencias', async (req, res) => {
+  try {
+    const seccion = normalizarSeccion(req.body.seccion);
+    const casilla_tipo = normalizarTexto(req.body.casilla_tipo || 'B1') || 'B1';
+    const tipo = normalizarTexto(req.body.tipo || 'OTRA INCIDENCIA') || 'OTRA INCIDENCIA';
+    const gravedad = ['BAJA', 'MEDIA', 'ALTA'].includes(normalizarTexto(req.body.gravedad))
+      ? normalizarTexto(req.body.gravedad)
+      : 'MEDIA';
+    const descripcion = String(req.body.descripcion || '').trim();
+    const escrito_protesta = Boolean(req.body.escrito_protesta);
+    const estado = ['ABIERTA', 'EN_ATENCION', 'RESUELTA'].includes(normalizarTexto(req.body.estado))
+      ? normalizarTexto(req.body.estado)
+      : 'ABIERTA';
+    const reportado_por = String(req.body.reportado_por || '').trim();
+
+    if (!seccion || !SECCIONES_CUNDUACAN.has(seccion) || !descripcion) {
+      return res.status(400).json({ error: 'Indica una sección válida de Cunduacán y la descripción de la incidencia.' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO jornada_incidencias
+        (seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [seccion, casilla_tipo, tipo, gravedad, descripcion, escrito_protesta, estado, reportado_por]
+    );
+
+    res.status(201).json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error POST /api/jornada/incidencias:', err);
+    res.status(500).json({ error: 'No se pudo registrar la incidencia.' });
+  }
+});
+
+app.patch('/api/jornada/incidencias/:id/estado', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const estado = normalizarTexto(req.body.estado);
+    if (!['ABIERTA', 'EN_ATENCION', 'RESUELTA'].includes(estado)) {
+      return res.status(400).json({ error: 'Estado de incidencia no válido.' });
+    }
+
+    const result = await pool.query(
+      'UPDATE jornada_incidencias SET estado = $1 WHERE id = $2 RETURNING *',
+      [estado, id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Incidencia no encontrada.' });
+    }
+    res.json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error PATCH /api/jornada/incidencias/:id/estado:', err);
+    res.status(500).json({ error: 'No se pudo actualizar la incidencia.' });
+  }
+});
+
+app.get('/api/jornada/actas', async (_req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM jornada_actas ORDER BY seccion ASC, casilla_tipo ASC, id ASC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error GET /api/jornada/actas:', err);
+    res.status(500).json({ error: 'Error al consultar actas de cómputo.' });
+  }
+});
+
+app.post('/api/jornada/actas', async (req, res) => {
+  try {
+    const seccion = normalizarSeccion(req.body.seccion);
+    const casilla_tipo = normalizarTexto(req.body.casilla_tipo || 'B1') || 'B1';
+    const eleccion = normalizarTexto(req.body.eleccion || 'MUNICIPAL') || 'MUNICIPAL';
+    const votos_propios = Math.max(0, Number(req.body.votos_propios) || 0);
+    const votos_oponentes = Math.max(0, Number(req.body.votos_oponentes) || 0);
+    const votos_nulos = Math.max(0, Number(req.body.votos_nulos) || 0);
+    const boletas_sobrantes = Math.max(0, Number(req.body.boletas_sobrantes) || 0);
+    const folio_acta = normalizarTexto(req.body.folio_acta || '');
+    const validada = Boolean(req.body.validada);
+    const capturado_por = String(req.body.capturado_por || '').trim();
+
+    if (!seccion || !SECCIONES_CUNDUACAN.has(seccion)) {
+      return res.status(400).json({ error: 'Indica una sección electoral válida de Cunduacán.' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO jornada_actas
+        (seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por, capturado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
+       ON CONFLICT (seccion, casilla_tipo, eleccion) DO UPDATE SET
+         votos_propios = EXCLUDED.votos_propios,
+         votos_oponentes = EXCLUDED.votos_oponentes,
+         votos_nulos = EXCLUDED.votos_nulos,
+         boletas_sobrantes = EXCLUDED.boletas_sobrantes,
+         folio_acta = EXCLUDED.folio_acta,
+         validada = EXCLUDED.validada,
+         capturado_por = EXCLUDED.capturado_por,
+         capturado_en = CURRENT_TIMESTAMP
+       RETURNING *`,
+      [seccion, casilla_tipo, eleccion, votos_propios, votos_oponentes, votos_nulos, boletas_sobrantes, folio_acta, validada, capturado_por]
+    );
+
+    res.status(201).json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error POST /api/jornada/actas:', err);
+    res.status(500).json({ error: 'No se pudo guardar el acta de cómputo.' });
+  }
+});
+
+app.patch('/api/jornada/actas/:id/validar', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const validada = Boolean(req.body.validada);
+    const result = await pool.query(
+      'UPDATE jornada_actas SET validada = $1 WHERE id = $2 RETURNING *',
+      [validada, id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Acta no encontrada.' });
+    }
+    res.json({ ok: true, registro: result.rows[0] });
+  } catch (err) {
+    console.error('Error PATCH /api/jornada/actas/:id/validar:', err);
+    res.status(500).json({ error: 'No se pudo actualizar la validación del acta.' });
   }
 });
 
