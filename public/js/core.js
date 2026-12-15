@@ -984,8 +984,17 @@ function navegarA(idSeccion, titulo) {
 }
 
 // ==========================================
-// LOGIN Y SESIÓN
+// LOGIN Y SESIÓN (ONLINE + RESPALDO OFFLINE)
 // ==========================================
+async function generarHashCredencialOffline(usuario, password) {
+  const texto = `${String(usuario).trim().toLowerCase()}::${String(password)}`;
+  if (window.crypto && window.crypto.subtle) {
+    const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return btoa(unescape(encodeURIComponent(texto)));
+}
+
 function configurarEventosFormularios() {
   document.getElementById('form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1005,11 +1014,35 @@ function configurarEventosFormularios() {
         errorEl.textContent = data.error || 'Usuario o contraseña incorrectos.';
         return;
       }
+
       usuarioActual = data;
       localStorage.setItem('usuario_territorial', JSON.stringify(data));
+      const hashCred = await generarHashCredencialOffline(usuario, password);
+      localStorage.setItem('credencial_offline_respaldo', JSON.stringify({
+        hash: hashCred,
+        perfil: data
+      }));
+
       iniciarSesionUI();
-    } catch {
-      errorEl.textContent = 'Error de conexión con el servidor.';
+    } catch (err) {
+      if (esErrorDeRed(err)) {
+        try {
+          const respaldoRaw = localStorage.getItem('credencial_offline_respaldo');
+          if (respaldoRaw) {
+            const respaldo = JSON.parse(respaldoRaw);
+            const hashIngresado = await generarHashCredencialOffline(usuario, password);
+            if (respaldo.hash === hashIngresado && respaldo.perfil) {
+              usuarioActual = respaldo.perfil;
+              localStorage.setItem('usuario_territorial', JSON.stringify(respaldo.perfil));
+              iniciarSesionUI();
+              return;
+            }
+          }
+        } catch (_) {}
+        errorEl.textContent = 'Sin internet: solo puedes entrar offline con el último usuario que inició sesión con red en este equipo.';
+      } else {
+        errorEl.textContent = 'Error de conexión con el servidor.';
+      }
     }
   });
 
