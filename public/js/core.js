@@ -59,6 +59,245 @@ let capaGeoJSONMiZona = null;
 let capasPorSeccionMapa = new Map();
 let seccionResaltadaMapa = null;
 
+// ==========================================
+// MODO SIN CONEXIÓN (COLA OFFLINE + CACHÉ LOCAL + SINCRONIZACIÓN)
+// ==========================================
+const CLAVE_COLA_OFFLINE = 'territorial_cola_offline_v1';
+const CLAVE_CACHE_SIMP = 'territorial_cache_simpatizantes_v1';
+const CLAVE_CACHE_PROM = 'territorial_cache_promotores_v1';
+let sincronizandoOffline = false;
+
+function esErrorDeRed(err) {
+  if (!navigator.onLine) return true;
+  if (!err) return false;
+  const msg = String(err.message || err || '').toLowerCase();
+  return (
+    err.name === 'TypeError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed')
+  );
+}
+
+function obtenerColaOffline() {
+  try {
+    const raw = localStorage.getItem(CLAVE_COLA_OFFLINE);
+    const lista = raw ? JSON.parse(raw) : [];
+    return Array.isArray(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarColaOffline(lista) {
+  try {
+    localStorage.setItem(CLAVE_COLA_OFFLINE, JSON.stringify(lista));
+  } catch (e) {
+    console.error('No se pudo guardar la cola offline en localStorage:', e);
+  }
+  actualizarBannerOffline();
+}
+
+function guardarCacheLocalDatos(clave, datos) {
+  try {
+    localStorage.setItem(clave, JSON.stringify(datos || []));
+  } catch (_) {}
+}
+
+function leerCacheLocalDatos(clave) {
+  try {
+    const raw = localStorage.getItem(clave);
+    const lista = raw ? JSON.parse(raw) : [];
+    return Array.isArray(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+}
+
+function encolarAccionOffline(accion) {
+  const cola = obtenerColaOffline();
+  const item = {
+    uid: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    creado_en: new Date().toISOString(),
+    ...accion
+  };
+
+  // Si es confirmación de asistencia para el mismo simpatizante, evitar duplicar en cola
+  if (item.tipo === 'asistencia') {
+    const idxExistente = cola.findIndex(
+      x => x.tipo === 'asistencia' && String(x.simpatizanteId) === String(item.simpatizanteId)
+    );
+    if (idxExistente !== -1) {
+      cola[idxExistente] = item;
+      guardarColaOffline(cola);
+      return item;
+    }
+  }
+
+  cola.push(item);
+  guardarColaOffline(cola);
+  return item;
+}
+
+function asegurarBannerOffline() {
+  const main = document.querySelector('.main-content');
+  const topbar = document.querySelector('.topbar');
+  if (!main || !topbar) return null;
+
+  let banner = document.getElementById('barra-estado-offline');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'barra-estado-offline';
+    banner.className = 'no-print oculto';
+    banner.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'justify-content:space-between',
+      'flex-wrap:wrap',
+      'gap:10px',
+      'padding:10px 14px',
+      'margin:0 0 14px 0',
+      'border-radius:10px',
+      'font-size:0.86rem',
+      'font-weight:600',
+      'border-left:4px solid #b45309',
+      'background:#fef3c7',
+      'color:#92400e',
+      'box-shadow:0 2px 6px rgba(0,0,0,0.06)'
+    ].join(';');
+    topbar.insertAdjacentElement('afterend', banner);
+  }
+  return banner;
+}
+
+function actualizarBannerOffline() {
+  const banner = asegurarBannerOffline();
+  if (!banner) return;
+
+  const cola = obtenerColaOffline();
+  const totalPendientes = cola.length;
+  const sinRed = !navigator.onLine;
+
+  if (!sinRed && totalPendientes === 0 && !sincronizandoOffline) {
+    banner.classList.add('oculto');
+    banner.style.display = 'none';
+    return;
+  }
+
+  banner.classList.remove('oculto');
+  banner.style.display = 'flex';
+
+  if (sincronizandoOffline) {
+    banner.style.background = '#f3e8ff';
+    banner.style.borderLeftColor = '#7e22ce';
+    banner.style.color = '#581c87';
+    banner.innerHTML = `
+      <span>🔄 Sincronizando ${totalPendientes} registro(s) guardado(s) sin conexión...</span>
+    `;
+    return;
+  }
+
+  if (sinRed) {
+    banner.style.background = '#fef3c7';
+    banner.style.borderLeftColor = '#d97706';
+    banner.style.color = '#92400e';
+    banner.innerHTML = `
+      <span>📡 Modo sin conexión activo · Los registros se guardan en este dispositivo${totalPendientes > 0 ? ` (${totalPendientes} pendiente${totalPendientes === 1 ? '' : 's'} de subir)` : ''}.</span>
+    `;
+    return;
+  }
+
+  // Hay internet y hay registros pendientes en cola
+  banner.style.background = '#dcfce7';
+  banner.style.borderLeftColor = '#15803d';
+  banner.style.color = '#166534';
+  banner.innerHTML = `
+    <span>✅ Conexión restablecida · Tienes <strong>${totalPendientes}</strong> registro${totalPendientes === 1 ? '' : 's'} pendiente${totalPendientes === 1 ? '' : 's'} por subir al servidor.</span>
+    <button type="button" class="btn btn-sm btn-verde" onclick="sincronizarColaOffline(true)">⬆️ Sincronizar ahora</button>
+  `;
+}
+
+async function sincronizarColaOffline(mostrarAviso = false) {
+  if (sincronizandoOffline) return;
+  if (!navigator.onLine) {
+    actualizarBannerOffline();
+    if (mostrarAviso) {
+      alert('Aún no hay conexión a internet. Los datos siguen seguros en este equipo.');
+    }
+    return;
+  }
+
+  const colaInicial = obtenerColaOffline();
+  if (colaInicial.length === 0) {
+    actualizarBannerOffline();
+    return;
+  }
+
+  sincronizandoOffline = true;
+  actualizarBannerOffline();
+
+  const restantes = [];
+  let sincronizadosOk = 0;
+  let descartadosPorDuplicado = 0;
+
+  for (let i = 0; i < colaInicial.length; i++) {
+    const item = colaInicial[i];
+    try {
+      const res = await fetch(item.url, {
+        method: item.method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item.body)
+      });
+
+      if (res.ok) {
+        sincronizadosOk++;
+        continue;
+      }
+
+      // Si el servidor responde 400/404/409 (ej. ya estaba confirmado o duplicado), no bloquear la cola
+      if (res.status >= 400 && res.status < 500) {
+        descartadosPorDuplicado++;
+        continue;
+      }
+
+      // Error 5xx del servidor: conservar para reintentar
+      restantes.push(item);
+    } catch (err) {
+      // Se volvió a caer la red en medio de la sincronización
+      restantes.push(item, ...colaInicial.slice(i + 1));
+      break;
+    }
+  }
+
+  guardarColaOffline(restantes);
+  sincronizandoOffline = false;
+  actualizarBannerOffline();
+
+  if (sincronizadosOk > 0 || descartadosPorDuplicado > 0) {
+    if (typeof cargarSimpatizantes === 'function') await cargarSimpatizantes();
+    if (typeof cargarPromotores === 'function') await cargarPromotores();
+    if (esSuperUsuario() && typeof cargarAvances === 'function') await cargarAvances();
+  }
+
+  if (mostrarAviso && restantes.length === 0) {
+    alert(
+      `Sincronización completada: ${sincronizadosOk} registro(s) subidos correctamente` +
+      (descartadosPorDuplicado > 0 ? ` (${descartadosPorDuplicado} ya estaban registrados en el servidor).` : '.')
+    );
+  }
+}
+
+function configurarListenersRedOffline() {
+  window.addEventListener('online', () => {
+    actualizarBannerOffline();
+    sincronizarColaOffline(false);
+  });
+  window.addEventListener('offline', () => {
+    actualizarBannerOffline();
+  });
+}
+
 const estadoPaginacion = {
   avances: { pagina: 1, filtroHash: '' },
   avancePromotores: { pagina: 1, filtroHash: '' },
@@ -608,6 +847,7 @@ document.addEventListener('DOMContentLoaded', () => {
   configurarListenerCamaraINE();
   configurarProteccionAutofillEstructura();
   configurarBloqueoAcentosNombres();
+  configurarListenersRedOffline();
   actualizarVistaPreviaLogos();
 
   document.addEventListener('keydown', (e) => {
@@ -791,6 +1031,7 @@ function iniciarSesionUI() {
   document.getElementById('vista-login').classList.add('oculto');
   document.getElementById('vista-app').classList.remove('oculto');
   asegurarBotonCerrarSesionTopbar();
+  actualizarBannerOffline();
 
   document.getElementById('sidebar-nombre-usuario').textContent = usuarioActual.usuario;
   if (esSuperUsuario()) {
@@ -890,6 +1131,10 @@ function iniciarSesionUI() {
   } else {
     cargarTodo();
     navegarA('sec-avances', 'Avances y Resumen General');
+  }
+
+  if (navigator.onLine && obtenerColaOffline().length > 0) {
+    sincronizarColaOffline(false);
   }
 }
 
