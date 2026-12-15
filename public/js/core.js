@@ -60,12 +60,25 @@ let capasPorSeccionMapa = new Map();
 let seccionResaltadaMapa = null;
 
 // ==========================================
-// MODO SIN CONEXIÓN (COLA OFFLINE + CACHÉ LOCAL + SINCRONIZACIÓN)
+// MODO SIN CONEXIÓN (SERVICE WORKER + COLA OFFLINE + CACHÉ LOCAL)
 // ==========================================
 const CLAVE_COLA_OFFLINE = 'territorial_cola_offline_v1';
 const CLAVE_CACHE_SIMP = 'territorial_cache_simpatizantes_v1';
 const CLAVE_CACHE_PROM = 'territorial_cache_promotores_v1';
 let sincronizandoOffline = false;
+
+function registrarServiceWorkerOffline() {
+  if (!('serviceWorker' in navigator)) return;
+
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      reg.update().catch(() => {});
+    } catch (err) {
+      console.error('Error al registrar el Service Worker:', err);
+    }
+  });
+}
 
 function esErrorDeRed(err) {
   if (!navigator.onLine) return true;
@@ -123,7 +136,6 @@ function encolarAccionOffline(accion) {
     ...accion
   };
 
-  // Si es confirmación de asistencia para el mismo simpatizante, evitar duplicar en cola
   if (item.tipo === 'asistencia') {
     const idxExistente = cola.findIndex(
       x => x.tipo === 'asistencia' && String(x.simpatizanteId) === String(item.simpatizanteId)
@@ -208,7 +220,6 @@ function actualizarBannerOffline() {
     return;
   }
 
-  // Hay internet y hay registros pendientes en cola
   banner.style.background = '#dcfce7';
   banner.style.borderLeftColor = '#15803d';
   banner.style.color = '#166534';
@@ -255,16 +266,13 @@ async function sincronizarColaOffline(mostrarAviso = false) {
         continue;
       }
 
-      // Si el servidor responde 400/404/409 (ej. ya estaba confirmado o duplicado), no bloquear la cola
       if (res.status >= 400 && res.status < 500) {
         descartadosPorDuplicado++;
         continue;
       }
 
-      // Error 5xx del servidor: conservar para reintentar
       restantes.push(item);
     } catch (err) {
-      // Se volvió a caer la red en medio de la sincronización
       restantes.push(item, ...colaInicial.slice(i + 1));
       break;
     }
@@ -840,6 +848,7 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
 // INICIALIZACIÓN, CATÁLOGOS Y NAVEGACIÓN
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
+  registrarServiceWorkerOffline();
   asegurarViewportMovil();
   poblarCatalogosIniciales();
   inicializarTextosCedulaPDF();
