@@ -16,6 +16,25 @@ function normalizarSeccionJE(sec) {
   return limpio ? limpio.padStart(4, '0') : '';
 }
 
+function obtenerConfirmadosPaseListaPorSeccion(seccion) {
+  const secNorm = normalizarSeccionJE(seccion);
+  if (!secNorm) return 0;
+
+  let fuenteSimp = Array.isArray(cacheSimpatizantes) ? cacheSimpatizantes : [];
+  if (fuenteSimp.length === 0 && typeof leerCacheLocalDatos === 'function' && typeof CLAVE_CACHE_SIMP !== 'undefined') {
+    const respaldo = leerCacheLocalDatos(CLAVE_CACHE_SIMP);
+    if (Array.isArray(respaldo) && respaldo.length > 0) {
+      fuenteSimp = typeof aplicarPendientesOfflineEnCacheSimpatizantes === 'function'
+        ? aplicarPendientesOfflineEnCacheSimpatizantes(respaldo)
+        : respaldo;
+    }
+  }
+
+  return fuenteSimp.filter(
+    s => normalizarSeccionJE(s.seccion) === secNorm && Boolean(s.asistio)
+  ).length;
+}
+
 function mostrarEstadoJornada(idCaja, mensaje, tipo = 'info') {
   const caja = document.getElementById(idCaja);
   if (!caja) return;
@@ -170,6 +189,12 @@ function aplicarColaOfflineActas(listaServidor) {
 
 async function cargarJornadaElectoral() {
   configurarFormulariosJornada();
+
+  if (Array.isArray(cacheSimpatizantes) && cacheSimpatizantes.length === 0 && typeof cargarSimpatizantes === 'function') {
+    try {
+      await cargarSimpatizantes();
+    } catch (_) {}
+  }
 
   try {
     const resCas = await fetch('/api/jornada/casillas');
@@ -633,6 +658,23 @@ function renderizarActasJornada() {
   const tbody = document.getElementById('je-tabla-actas-body');
   if (!tbody) return;
 
+  const tabla = tbody.closest('table');
+  const thead = tabla ? tabla.querySelector('thead') : null;
+  if (thead) {
+    thead.innerHTML = `
+      <tr>
+        <th>Sección / Casilla</th>
+        <th>Elección</th>
+        <th>Propios (Acta)</th>
+        <th>Confirmados Lista (Sec.)</th>
+        <th>Oponentes</th>
+        <th>Nulos</th>
+        <th>Total Votos</th>
+        <th class="no-print">Validación</th>
+      </tr>
+    `;
+  }
+
   const fSec = (document.getElementById('je-filtro-act-seccion')?.value || '').trim();
   const filtradas = cacheJornadaActas.filter(a => {
     if (fSec && !String(a.seccion).includes(fSec)) return false;
@@ -643,28 +685,40 @@ function renderizarActasJornada() {
   if (cntEl) cntEl.textContent = filtradas.length;
 
   if (filtradas.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#6b7280; padding:14px;">No hay actas capturadas aún.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:#6b7280; padding:14px;">No hay actas capturadas aún.</td></tr>';
     return;
   }
 
   tbody.innerHTML = filtradas.map(a => {
+    const secNorm = normalizarSeccionJE(a.seccion);
     const propios = Number(a.votos_propios) || 0;
     const oponentes = Number(a.votos_oponentes) || 0;
     const nulos = Number(a.votos_nulos) || 0;
     const total = propios + oponentes + nulos;
+    const confirmadosLista = obtenerConfirmadosPaseListaPorSeccion(secNorm);
+    const diferencia = propios - confirmadosLista;
+    const textoDif = diferencia > 0
+      ? `+${diferencia} vs lista`
+      : (diferencia < 0 ? `${diferencia} vs lista` : '= igual a lista');
 
     return `
       <tr>
         <td>
-          <strong>${a.seccion}</strong> · ${a.casilla_tipo || 'B1'}
+          <strong>${secNorm}</strong> · ${a.casilla_tipo || 'B1'}
           ${a._pendienteOffline ? ' <span class="badge badge-ambar">⏳ Sync</span>' : ''}
         </td>
         <td>${a.eleccion || 'MUNICIPAL'}</td>
         <td><span class="badge badge-verde">${propios}</span></td>
+        <td>
+          <strong>${confirmadosLista}</strong>
+          <div style="font-size:0.76rem; color:${diferencia >= 0 ? '#15803d' : '#b45309'}; font-weight:600;">
+            ${textoDif}
+          </div>
+        </td>
         <td>${oponentes}</td>
         <td>${nulos}</td>
         <td><strong>${total}</strong></td>
-        <td>
+        <td class="no-print">
           ${String(a.id).startsWith('offline_')
             ? '<span style="color:#b45309; font-size:0.8rem;">Pendiente sync</span>'
             : `<button type="button" class="btn btn-sm ${a.validada ? 'btn-verde' : 'btn-gris'}" onclick="alternarValidacionActa(${a.id}, ${Boolean(a.validada)})">
