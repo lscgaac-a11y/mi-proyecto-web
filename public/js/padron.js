@@ -1,31 +1,346 @@
 // ==========================================
-// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO
+// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE Y APERTURA DE CASILLA)
 // ==========================================
+const CLAVE_CASILLA_OPERADOR_PREFIX = 'territorial_casilla_operador_v1_';
+
+function obtenerClaveCasillaOperador() {
+  const userKey = String(usuarioActual?.usuario || usuarioActual?.id || 'default').trim().toLowerCase();
+  const secKey = String(usuarioActual?.seccion_asignada || '').replace(/\D/g, '').padStart(4, '0');
+  return `${CLAVE_CASILLA_OPERADOR_PREFIX}${userKey}_${secKey}`;
+}
+
+function leerCasillaActivaOperador() {
+  if (!esPaseLista()) return null;
+  try {
+    const raw = localStorage.getItem(obtenerClaveCasillaOperador());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.seccion || !parsed.tipo) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function guardarCasillaActivaOperador(datos) {
+  if (!esPaseLista()) return;
+  try {
+    localStorage.setItem(obtenerClaveCasillaOperador(), JSON.stringify(datos));
+  } catch (_) {}
+}
+
+function limpiarCasillaActivaOperador() {
+  if (!esPaseLista()) return;
+  try {
+    localStorage.removeItem(obtenerClaveCasillaOperador());
+  } catch (_) {}
+}
+
+function aplicarPendientesOfflineEnCacheSimpatizantes(listaServidor) {
+  const cola = obtenerColaOffline();
+  if (cola.length === 0) return listaServidor;
+
+  const resultado = listaServidor.map(item => ({ ...item }));
+
+  cola.forEach((accion, idx) => {
+    if (accion.tipo === 'asistencia') {
+      const target = resultado.find(s => String(s.id) === String(accion.simpatizanteId));
+      if (target) {
+        target.asistio = Boolean(accion.body?.asistio);
+        if (accion.body?.casilla_tipo) target.casilla_tipo = accion.body.casilla_tipo;
+        target._pendienteOffline = true;
+      }
+    } else if (accion.tipo === 'voto_externo') {
+      const nom = String(accion.body?.nombre || '').trim().toUpperCase();
+      const sec = String(accion.body?.seccion || '').trim().padStart(4, '0');
+      const yaEsta = resultado.some(s => String(s.nombre || '').toUpperCase() === nom && String(s.seccion) === sec);
+      if (!yaEsta) {
+        resultado.unshift({
+          id: `offline_ext_${accion.uid || idx}`,
+          nombre: nom,
+          seccion: sec,
+          casilla_tipo: accion.body?.casilla_tipo || null,
+          es_externo: true,
+          asistio: true,
+          localidad: 'VOTO EXTERNO (PENDIENTE SYNC)',
+          referencia: '',
+          _pendienteOffline: true
+        });
+      }
+    } else if (accion.tipo === 'simpatizante_nuevo') {
+      resultado.unshift({
+        id: `offline_simp_${accion.uid || idx}`,
+        nombre: String(accion.body?.nombre || '').trim().toUpperCase(),
+        curp: accion.body?.curp || '',
+        clave_elector: accion.body?.clave_elector || '',
+        telefono: accion.body?.telefono || '',
+        seccion: String(accion.body?.seccion || '').trim().padStart(4, '0'),
+        localidad: accion.body?.localidad || '',
+        referencia: accion.body?.referencia || '',
+        es_externo: false,
+        asistio: false,
+        _pendienteOffline: true
+      });
+    }
+  });
+
+  return resultado;
+}
+
+async function sincronizarAperturaCasillaConServidor() {
+  if (!esPaseLista() || !usuarioActual?.seccion_asignada) return;
+  const secNorm = String(usuarioActual.seccion_asignada).replace(/\D/g, '').padStart(4, '0');
+
+  try {
+    const res = await fetch('/api/jornada/casillas');
+    if (!res.ok) return;
+    const casillas = await res.json();
+    if (!Array.isArray(casillas)) return;
+
+    const local = leerCasillaActivaOperador();
+    let encontrada = null;
+
+    if (local && local.tipo) {
+      encontrada = casillas.find(
+        c => String(c.seccion).padStart(4, '0') === secNorm &&
+             String(c.tipo || '').toUpperCase() === String(local.tipo).toUpperCase() &&
+             (c.estado === 'INSTALADA' || c.estado === 'CERRADA')
+      );
+    }
+
+    if (!encontrada) {
+      encontrada = casillas.find(
+        c => String(c.seccion).padStart(4, '0') === secNorm &&
+             (c.estado === 'INSTALADA' || c.estado === 'CERRADA')
+      );
+    }
+
+    if (encontrada) {
+      guardarCasillaActivaOperador({
+        id: encontrada.id,
+        seccion: secNorm,
+        tipo: String(encontrada.tipo || 'B1').toUpperCase(),
+        estado: encontrada.estado,
+        hora_instalacion: encontrada.hora_instalacion || '',
+        hora_cierre: encontrada.hora_cierre || '',
+        ubicacion: encontrada.ubicacion || '',
+        lista_nominal: encontrada.lista_nominal || 0,
+        rc_nombre: encontrada.rc_nombre || '',
+        rg_nombre: encontrada.rg_nombre || ''
+      });
+    }
+  } catch (_) {}
+}
+
+function refrescarFlujoOperadorCasilla() {
+  const cardApertura = document.getElementById('card-apertura-casilla-pl');
+  const cardBarraActiva = document.getElementById('card-barra-casilla-activa');
+  const bloqueLista = document.getElementById('pl-bloque-operativo');
+  const bloqueInc = document.getElementById('pl-bloque-incidencia');
+  const bloqueCierre = document.getElementById('pl-bloque-cierre');
+
+  if (!esPaseLista()) {
+    if (cardApertura) cardApertura.classList.add('oculto');
+    if (cardBarraActiva) cardBarraActiva.classList.add('oculto');
+    if (bloqueLista) bloqueLista.classList.remove('oculto');
+    if (bloqueInc) bloqueInc.classList.add('oculto');
+    if (bloqueCierre) bloqueCierre.classList.add('oculto');
+    return;
+  }
+
+  const secAsignada = String(usuarioActual?.seccion_asignada || '').replace(/\D/g, '').padStart(4, '0');
+  const inputSecAp = document.getElementById('pl-ap-seccion');
+  if (inputSecAp) inputSecAp.value = secAsignada;
+
+  const casillaActiva = leerCasillaActivaOperador();
+  if (!casillaActiva) {
+    // Paso 1 bloqueante: no puede ver la lista hasta abrir su casilla
+    if (cardApertura) cardApertura.classList.remove('oculto');
+    if (cardBarraActiva) cardBarraActiva.classList.add('oculto');
+    if (bloqueLista) bloqueLista.classList.add('oculto');
+    if (bloqueInc) bloqueInc.classList.add('oculto');
+    if (bloqueCierre) bloqueCierre.classList.add('oculto');
+
+    const inputHora = document.getElementById('pl-ap-hora');
+    if (inputHora && !inputHora.value) {
+      inputHora.value = new Date().toLocaleTimeString('es-MX', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+    }
+    return;
+  }
+
+  // Casilla abierta: mostrar barra activa y pestañas de operación
+  if (cardApertura) cardApertura.classList.add('oculto');
+  if (cardBarraActiva) cardBarraActiva.classList.remove('oculto');
+
+  const badgeEl = document.getElementById('pl-casilla-activa-badge');
+  const detEl = document.getElementById('pl-casilla-activa-detalle');
+  if (badgeEl) {
+    badgeEl.textContent = `Sección ${casillaActiva.seccion} · Casilla ${casillaActiva.tipo} · ${casillaActiva.estado || 'INSTALADA'}`;
+  }
+  if (detEl) {
+    const partes = [];
+    if (casillaActiva.hora_instalacion) partes.push(`Apertura: ${casillaActiva.hora_instalacion}`);
+    if (casillaActiva.hora_cierre) partes.push(`Cierre: ${casillaActiva.hora_cierre}`);
+    if (casillaActiva.ubicacion) partes.push(casillaActiva.ubicacion);
+    detEl.textContent = partes.join(' · ');
+  }
+
+  if (typeof cambiarSubtabOperadorCasilla === 'function') {
+    cambiarSubtabOperadorCasilla('lista');
+  } else if (bloqueLista) {
+    bloqueLista.classList.remove('oculto');
+  }
+}
+
+async function guardarAperturaCasillaOperador(e) {
+  e.preventDefault();
+  if (!esPaseLista()) return;
+
+  const seccion = String(usuarioActual?.seccion_asignada || '').replace(/\D/g, '').padStart(4, '0');
+  const tipo = String(document.getElementById('pl-ap-tipo')?.value || 'B1').trim().toUpperCase();
+  const horaInstalacion = String(document.getElementById('pl-ap-hora')?.value || '').trim() ||
+    new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const ubicacion = String(document.getElementById('pl-ap-ubicacion')?.value || '').trim().toUpperCase();
+
+  if (!seccion || seccion === '0000' || !ubicacion) {
+    mostrarEstadoINE('votoExterno', 'Completa la ubicación de la casilla para abrirla.', 'alerta');
+    return;
+  }
+
+  const payload = {
+    seccion,
+    tipo,
+    estado: 'INSTALADA',
+    hora_instalacion: horaInstalacion,
+    lista_nominal: Number(document.getElementById('pl-ap-lista')?.value) || 0,
+    rc_nombre: String(document.getElementById('pl-ap-rc')?.value || '').trim().toUpperCase(),
+    rg_nombre: String(document.getElementById('pl-ap-rg')?.value || '').trim().toUpperCase(),
+    ubicacion,
+    observaciones: String(document.getElementById('pl-ap-obs')?.value || '').trim()
+  };
+
+  try {
+    const res = await fetch('/api/jornada/casillas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.error || 'No se pudo registrar la apertura de la casilla.');
+      return;
+    }
+
+    guardarCasillaActivaOperador({
+      id: data.registro?.id || null,
+      seccion,
+      tipo,
+      estado: 'INSTALADA',
+      hora_instalacion: horaInstalacion,
+      ubicacion,
+      lista_nominal: payload.lista_nominal,
+      rc_nombre: payload.rc_nombre,
+      rg_nombre: payload.rg_nombre
+    });
+
+    refrescarFlujoOperadorCasilla();
+    renderizarPaseLista();
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      encolarAccionOffline({
+        tipo: 'je_casilla_nueva',
+        url: '/api/jornada/casillas',
+        method: 'POST',
+        body: payload
+      });
+      guardarCasillaActivaOperador({
+        id: null,
+        seccion,
+        tipo,
+        estado: 'INSTALADA',
+        hora_instalacion: horaInstalacion,
+        ubicacion,
+        lista_nominal: payload.lista_nominal,
+        rc_nombre: payload.rc_nombre,
+        rg_nombre: payload.rg_nombre
+      });
+      refrescarFlujoOperadorCasilla();
+      renderizarPaseLista();
+    } else {
+      alert('Error de conexión al registrar la apertura de casilla.');
+    }
+  }
+}
+
+function cambiarCasillaOperador() {
+  if (!esPaseLista()) return;
+  const ok = confirm('¿Deseas cambiar de casilla (por ejemplo, de B1 a C1 o corregir la apertura)?');
+  if (!ok) return;
+  limpiarCasillaActivaOperador();
+  refrescarFlujoOperadorCasilla();
+}
+
 async function cargarSimpatizantes() {
   if (esCapturista() || esCoordZona()) return;
 
   if (esPaseLista()) {
     if (!usuarioActual.seccion_asignada) {
       cacheSimpatizantes = [];
+      refrescarFlujoOperadorCasilla();
       renderizarPaseLista();
       return;
     }
-    const res = await fetch(`/api/simpatizantes/${encodeURIComponent(usuarioActual.seccion_asignada)}?basico=1`);
-    if (res.ok) {
-      cacheSimpatizantes = await res.json();
-      renderizarPaseLista();
+
+    await sincronizarAperturaCasillaConServidor();
+    refrescarFlujoOperadorCasilla();
+
+    try {
+      const res = await fetch(`/api/simpatizantes/${encodeURIComponent(usuarioActual.seccion_asignada)}?basico=1`);
+      if (res.ok) {
+        const datos = await res.json();
+        guardarCacheLocalDatos(CLAVE_CACHE_SIMP, datos);
+        cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(datos);
+        renderizarPaseLista();
+        return;
+      }
+    } catch (err) {
+      if (!esErrorDeRed(err)) console.error('Error cargando pase de lista:', err);
     }
+
+    const respaldo = leerCacheLocalDatos(CLAVE_CACHE_SIMP);
+    cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(respaldo);
+    renderizarPaseLista();
+    actualizarBannerOffline();
     return;
   }
 
-  const res = await fetch('/api/simpatizantes-todos');
-  if (res.ok) {
-    cacheSimpatizantes = await res.json();
-    renderizarSimpatizantes();
-    renderizarPaseLista();
-    renderizarPromotores();
-    renderizarAvancePromotores();
+  try {
+    const res = await fetch('/api/simpatizantes-todos');
+    if (res.ok) {
+      const datos = await res.json();
+      guardarCacheLocalDatos(CLAVE_CACHE_SIMP, datos);
+      cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(datos);
+      renderizarSimpatizantes();
+      renderizarPaseLista();
+      renderizarPromotores();
+      renderizarAvancePromotores();
+      return;
+    }
+  } catch (err) {
+    if (!esErrorDeRed(err)) console.error('Error cargando simpatizantes:', err);
   }
+
+  const respaldo = leerCacheLocalDatos(CLAVE_CACHE_SIMP);
+  cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(respaldo);
+  renderizarSimpatizantes();
+  renderizarPaseLista();
+  renderizarPromotores();
+  renderizarAvancePromotores();
+  actualizarBannerOffline();
 }
 
 function obtenerSimpatizantesFiltrados() {
@@ -61,29 +376,36 @@ function renderizarSimpatizantes() {
   const fAsis = document.getElementById('filtro-simp-asistencia')?.value || 'todos';
   const meta = paginarLista('simpatizantes', filtrados, `${fSec}|${fBusq}|${fOrig}|${fAsis}`);
 
-  tbody.innerHTML = meta.itemsPagina.map(s => `
-    <tr>
-      <td>
-        <input type="checkbox" ${s.asistio ? 'checked' : ''} onchange="toggleAsistencia(${s.id}, this.checked)" style="width:18px; height:18px; accent-color: var(--morado-principal); cursor:pointer;" />
-      </td>
-      <td><span class="badge badge-morado">${s.seccion}</span></td>
-      <td>
-        ${s.es_externo
-          ? '<span class="badge badge-ambar">Externo</span>'
-          : '<span class="badge badge-verde">Nuestro</span>'}
-      </td>
-      <td><strong>${s.nombre}</strong></td>
-      <td style="font-family:monospace; font-size:0.84rem;">${s.curp || '-'}</td>
-      <td style="font-family:monospace; font-size:0.84rem;">${s.clave_elector || '-'}</td>
-      <td>${s.telefono || ''}</td>
-      <td>${s.localidad || ''}</td>
-      <td>${s.referencia || ''}</td>
-      <td class="no-print">
-        <button type="button" class="btn btn-sm btn-editar" onclick="editarSimpatizante(${s.id})">Editar</button>
-        <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarSimpatizante(${s.id})">Eliminar</button>
-      </td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = meta.itemsPagina.map(s => {
+    const esLocalOffline = String(s.id).startsWith('offline_');
+    return `
+      <tr>
+        <td>
+          <input type="checkbox" ${s.asistio ? 'checked' : ''} ${esLocalOffline ? 'disabled' : ''} onchange="toggleAsistencia(${s.id}, this.checked)" style="width:18px; height:18px; accent-color: var(--morado-principal); cursor:pointer;" />
+        </td>
+        <td><span class="badge badge-morado">${s.seccion}</span></td>
+        <td>
+          ${s.es_externo
+            ? '<span class="badge badge-ambar">Externo</span>'
+            : '<span class="badge badge-verde">Nuestro</span>'}
+          ${s.casilla_tipo ? `<span class="badge badge-morado" style="margin-left:4px;">${s.casilla_tipo}</span>` : ''}
+          ${s._pendienteOffline ? '<span class="badge badge-ambar" style="margin-left:4px;">⏳ Sync</span>' : ''}
+        </td>
+        <td><strong>${s.nombre}</strong></td>
+        <td style="font-family:monospace; font-size:0.84rem;">${s.curp || '-'}</td>
+        <td style="font-family:monospace; font-size:0.84rem;">${s.clave_elector || '-'}</td>
+        <td>${s.telefono || ''}</td>
+        <td>${s.localidad || ''}</td>
+        <td>${s.referencia || ''}</td>
+        <td class="no-print">
+          ${esLocalOffline
+            ? '<span style="color:#b45309; font-size:0.8rem; font-weight:600;">Guardado en equipo</span>'
+            : `<button type="button" class="btn btn-sm btn-editar" onclick="editarSimpatizante(${s.id})">Editar</button>
+               <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarSimpatizante(${s.id})">Eliminar</button>`}
+        </td>
+      </tr>
+    `;
+  }).join('');
 
   renderizarPaginacion('simpatizantes', tbody, meta);
 }
@@ -91,6 +413,13 @@ function renderizarSimpatizantes() {
 async function registrarVotoExternoRapido(e) {
   e.preventDefault();
   if (guardandoVotoExterno) return;
+
+  const casillaActiva = esPaseLista() ? leerCasillaActivaOperador() : null;
+  if (esPaseLista() && !casillaActiva) {
+    refrescarFlujoOperadorCasilla();
+    alert('Primero debes completar la apertura de tu casilla.');
+    return;
+  }
 
   const inputNombre = document.getElementById('pl-ext-nombre');
   const inputSeccion = document.getElementById('pl-ext-seccion');
@@ -123,6 +452,14 @@ async function registrarVotoExternoRapido(e) {
     return;
   }
 
+  const payload = {
+    nombre,
+    seccion,
+    casilla_tipo: casillaActiva?.tipo || null,
+    rol: usuarioActual ? usuarioActual.rol : '',
+    seccion_asignada: usuarioActual ? usuarioActual.seccion_asignada : ''
+  };
+
   guardandoVotoExterno = true;
   if (btnGuardar) btnGuardar.disabled = true;
 
@@ -130,12 +467,7 @@ async function registrarVotoExternoRapido(e) {
     const res = await fetch('/api/simpatizantes/externo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        nombre,
-        seccion,
-        rol: usuarioActual ? usuarioActual.rol : '',
-        seccion_asignada: usuarioActual ? usuarioActual.seccion_asignada : ''
-      })
+      body: JSON.stringify(payload)
     });
 
     const data = await res.json().catch(() => ({}));
@@ -154,14 +486,51 @@ async function registrarVotoExternoRapido(e) {
     if (inputNombre) inputNombre.value = '';
     mostrarEstadoINE(
       'votoExterno',
-      `✓ Voto externo registrado: ${data.registro?.nombre || nombre.toUpperCase()}.`,
+      `✓ Voto externo registrado: ${data.registro?.nombre || nombre.toUpperCase()}${casillaActiva ? ` · Casilla ${casillaActiva.tipo}` : ''}.`,
       'ok'
     );
 
     await cargarSimpatizantes();
     if (esSuperUsuario()) await cargarAvances();
-  } catch {
-    mostrarEstadoINE('votoExterno', 'Error de conexión al registrar voto externo.', 'error');
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      const nombreMayus = nombre.toUpperCase();
+      const yaEnCache = cacheSimpatizantes.some(
+        s => String(s.nombre || '').toUpperCase() === nombreMayus && String(s.seccion) === seccion.padStart(4, '0')
+      );
+      if (yaEnCache) {
+        const filtroNombre = document.getElementById('pl-filtro-nombre');
+        if (filtroNombre) filtroNombre.value = nombre;
+        renderizarPaseLista();
+        mostrarEstadoINE(
+          'votoExterno',
+          `"${nombreMayus}" ya figura en la lista local de esta sección.`,
+          'alerta'
+        );
+        return;
+      }
+
+      encolarAccionOffline({
+        tipo: 'voto_externo',
+        url: '/api/simpatizantes/externo',
+        method: 'POST',
+        body: payload
+      });
+
+      const baseLocal = leerCacheLocalDatos(CLAVE_CACHE_SIMP);
+      cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(baseLocal);
+      if (inputNombre) inputNombre.value = '';
+      renderizarPaseLista();
+      if (!esPaseLista()) renderizarSimpatizantes();
+
+      mostrarEstadoINE(
+        'votoExterno',
+        `📡 Sin internet: voto externo de "${nombreMayus}" guardado en el dispositivo y listo para sincronizar.`,
+        'alerta'
+      );
+    } else {
+      mostrarEstadoINE('votoExterno', 'Error de conexión al registrar voto externo.', 'error');
+    }
   } finally {
     guardandoVotoExterno = false;
     if (btnGuardar) btnGuardar.disabled = false;
@@ -238,10 +607,16 @@ function renderizarPaseLista() {
 
     tbody.innerHTML = meta.itemsPagina.map(s => `
       <tr>
-        <td class="celda-nombre-pl"><strong>${s.nombre}</strong></td>
+        <td class="celda-nombre-pl">
+          <strong>${s.nombre}</strong>
+          ${s.casilla_tipo ? ` <span class="badge badge-morado" style="font-size:0.72rem;">${s.casilla_tipo}</span>` : ''}
+          ${s._pendienteOffline ? ' <span class="badge badge-ambar" style="font-size:0.72rem;">⏳ Guardado local</span>' : ''}
+        </td>
         <td>
           ${s.asistio
-            ? '<button type="button" class="btn btn-sm btn-gris" disabled style="opacity:0.78; cursor:not-allowed;">🔒 Confirmado</button>'
+            ? (s._pendienteOffline
+                ? '<button type="button" class="btn btn-sm btn-ambar" disabled style="opacity:0.9; cursor:not-allowed;">⏳ Pendiente sync</button>'
+                : '<button type="button" class="btn btn-sm btn-gris" disabled style="opacity:0.78; cursor:not-allowed;">🔒 Confirmado</button>')
             : `<button type="button" class="btn btn-sm btn-verde" onclick="toggleAsistencia(${s.id}, true)">✓ Confirmar</button>`}
         </td>
       </tr>
@@ -273,29 +648,37 @@ function renderizarPaseLista() {
   const fEst = document.getElementById('pl-filtro-estado')?.value || 'todos';
   const meta = paginarLista('paseLista', filtrados, `${fSec}|${fNom}|${fOrig}|${fEst}`);
 
-  tbody.innerHTML = meta.itemsPagina.map(s => `
-    <tr>
-      <td>
-        ${s.asistio
-          ? '<span class="badge badge-verde">Asistió</span>'
-          : '<span class="badge badge-ambar">Pendiente</span>'}
-      </td>
-      <td><span class="badge badge-morado">${s.seccion}</span></td>
-      <td>
-        ${s.es_externo
-          ? '<span class="badge badge-ambar">Externo</span>'
-          : '<span class="badge badge-verde">Nuestro</span>'}
-      </td>
-      <td><strong>${s.nombre}</strong></td>
-      <td>${s.localidad || ''}</td>
-      <td>${s.referencia || ''}</td>
-      <td>
-        <button type="button" class="btn btn-sm ${s.asistio ? 'btn-gris' : 'btn-verde'}" onclick="toggleAsistencia(${s.id}, ${!s.asistio})">
-          ${s.asistio ? 'Desmarcar' : '✓ Confirmar Asistencia'}
-        </button>
-      </td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = meta.itemsPagina.map(s => {
+    const esLocalOffline = String(s.id).startsWith('offline_');
+    return `
+      <tr>
+        <td>
+          ${s.asistio
+            ? (s._pendienteOffline
+                ? '<span class="badge badge-ambar">⏳ Sync pendiente</span>'
+                : '<span class="badge badge-verde">Asistió</span>')
+            : '<span class="badge badge-ambar">Pendiente</span>'}
+        </td>
+        <td><span class="badge badge-morado">${s.seccion}</span></td>
+        <td>
+          ${s.es_externo
+            ? '<span class="badge badge-ambar">Externo</span>'
+            : '<span class="badge badge-verde">Nuestro</span>'}
+          ${s.casilla_tipo ? `<span class="badge badge-morado" style="margin-left:4px;">${s.casilla_tipo}</span>` : ''}
+        </td>
+        <td><strong>${s.nombre}</strong></td>
+        <td>${s.localidad || ''}</td>
+        <td>${s.referencia || ''}</td>
+        <td>
+          ${esLocalOffline
+            ? '<span style="color:#b45309; font-size:0.8rem; font-weight:600;">Guardado local</span>'
+            : `<button type="button" class="btn btn-sm ${s.asistio ? 'btn-gris' : 'btn-verde'}" onclick="toggleAsistencia(${s.id}, ${!s.asistio})">
+                ${s.asistio ? 'Desmarcar' : '✓ Confirmar Asistencia'}
+               </button>`}
+        </td>
+      </tr>
+    `;
+  }).join('');
 
   renderizarPaginacion('paseLista', tbody, meta);
 }
@@ -306,6 +689,7 @@ function exportarExcelPaseLista() {
   const datos = obtenerPaseListaFiltrado().map(s => ({
     Estado: s.asistio ? 'ASISTIO' : 'PENDIENTE',
     Origen: s.es_externo ? 'EXTERNO' : 'NUESTRO',
+    Casilla: s.casilla_tipo || '',
     Seccion: s.seccion,
     Nombre: s.nombre,
     CURP: s.curp || '',
@@ -362,23 +746,49 @@ async function guardarSimpatizante(e) {
   const url = id ? `/api/simpatizantes/${id}/editar` : '/api/simpatizantes';
   const method = id ? 'PATCH' : 'POST';
 
-  const res = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
 
-  if (res.ok) {
-    resetFormSimpatizante();
-    if (esCapturista()) {
-      mostrarEstadoINE('simpatizante', 'Simpatizante guardado correctamente. Listo para el siguiente registro.', 'ok');
+    if (res.ok) {
+      resetFormSimpatizante();
+      if (esCapturista()) {
+        mostrarEstadoINE('simpatizante', 'Simpatizante guardado correctamente. Listo para el siguiente registro.', 'ok');
+      } else {
+        await cargarSimpatizantes();
+        if (esSuperUsuario()) await cargarAvances();
+      }
     } else {
-      await cargarSimpatizantes();
-      if (esSuperUsuario()) await cargarAvances();
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'Error al guardar simpatizante.');
     }
-  } else {
-    const data = await res.json().catch(() => ({}));
-    alert(data.error || 'Error al guardar simpatizante.');
+  } catch (err) {
+    if (esErrorDeRed(err) && !id) {
+      encolarAccionOffline({
+        tipo: 'simpatizante_nuevo',
+        url: '/api/simpatizantes',
+        method: 'POST',
+        body: payload
+      });
+      resetFormSimpatizante();
+      mostrarEstadoINE(
+        'simpatizante',
+        '📡 Sin internet: simpatizante guardado localmente en este dispositivo. Se subirá automáticamente al recuperar conexión.',
+        'alerta'
+      );
+      if (!esCapturista()) {
+        const baseLocal = leerCacheLocalDatos(CLAVE_CACHE_SIMP);
+        cacheSimpatizantes = aplicarPendientesOfflineEnCacheSimpatizantes(baseLocal);
+        renderizarSimpatizantes();
+      }
+    } else if (esErrorDeRed(err) && id) {
+      alert('No es posible editar registros existentes sin conexión a internet.');
+    } else {
+      alert('Error de conexión al guardar simpatizante.');
+    }
   }
 }
 
@@ -410,41 +820,78 @@ function resetFormSimpatizante() {
 
 async function toggleAsistencia(id, asistio) {
   const item = cacheSimpatizantes.find(s => s.id === id);
+  const casillaActiva = esPaseLista() ? leerCasillaActivaOperador() : null;
 
   if (!esSuperUsuario()) {
     if (item && item.asistio) return;
     if (!asistio) return;
+    if (esPaseLista() && !casillaActiva) {
+      refrescarFlujoOperadorCasilla();
+      alert('Primero debes completar la apertura de tu casilla.');
+      return;
+    }
 
     const nombreComp = item ? item.nombre : 'este simpatizante';
     const seccionComp = item ? item.seccion : (usuarioActual.seccion_asignada || '');
+    const etiquetaCas = casillaActiva?.tipo ? ` · Casilla ${casillaActiva.tipo}` : '';
     const confirmado = confirm(
-      `¿Confirmar la asistencia de "${nombreComp}" (Sección ${seccionComp})?\n\nUna vez confirmada, el registro quedará bloqueado.`
+      `¿Confirmar la asistencia de "${nombreComp}" (Sección ${seccionComp}${etiquetaCas})?\n\nUna vez confirmada, el registro quedará bloqueado.`
     );
     if (!confirmado) return;
   }
 
-  const res = await fetch(`/api/simpatizantes/${id}/asistencia`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      asistio: Boolean(asistio),
-      rol: usuarioActual ? usuarioActual.rol : '',
-      seccion_asignada: usuarioActual ? usuarioActual.seccion_asignada : ''
-    })
-  });
+  const payload = {
+    asistio: Boolean(asistio),
+    casilla_tipo: asistio ? (casillaActiva?.tipo || null) : null,
+    rol: usuarioActual ? usuarioActual.rol : '',
+    seccion_asignada: usuarioActual ? usuarioActual.seccion_asignada : ''
+  };
 
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    alert(data.error || 'No se pudo actualizar el estatus.');
-    await cargarSimpatizantes();
-    return;
+  try {
+    const res = await fetch(`/api/simpatizantes/${id}/asistencia`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'No se pudo actualizar el estatus.');
+      await cargarSimpatizantes();
+      return;
+    }
+
+    if (item) {
+      item.asistio = Boolean(asistio);
+      if (asistio && payload.casilla_tipo) item.casilla_tipo = payload.casilla_tipo;
+      item._pendienteOffline = false;
+    }
+    renderizarSimpatizantes();
+    renderizarPaseLista();
+    renderizarAvancePromotores();
+    if (esSuperUsuario()) cargarAvances();
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      encolarAccionOffline({
+        tipo: 'asistencia',
+        simpatizanteId: id,
+        url: `/api/simpatizantes/${id}/asistencia`,
+        method: 'PATCH',
+        body: payload
+      });
+
+      if (item) {
+        item.asistio = Boolean(asistio);
+        if (asistio && payload.casilla_tipo) item.casilla_tipo = payload.casilla_tipo;
+        item._pendienteOffline = true;
+      }
+      renderizarSimpatizantes();
+      renderizarPaseLista();
+      renderizarAvancePromotores();
+    } else {
+      alert('Error de conexión al actualizar la asistencia.');
+    }
   }
-
-  if (item) item.asistio = Boolean(asistio);
-  renderizarSimpatizantes();
-  renderizarPaseLista();
-  renderizarAvancePromotores();
-  if (esSuperUsuario()) cargarAvances();
 }
 
 async function eliminarSimpatizante(id) {
@@ -479,6 +926,7 @@ function exportarExcelSimpatizantes() {
   const datos = obtenerSimpatizantesFiltrados().map(s => ({
     Seccion: s.seccion,
     Origen: s.es_externo ? 'EXTERNO' : 'NUESTRO',
+    Casilla: s.casilla_tipo || '',
     Nombre: s.nombre,
     CURP: s.curp || '',
     Clave_Elector: s.clave_elector || '',
@@ -546,17 +994,52 @@ async function importarExcelSimpatizantes(e) {
 }
 
 // ==========================================
-// 3. PROMOTORES
+// 3. PROMOTORES (CON CACHÉ LOCAL Y COLA OFFLINE)
 // ==========================================
-async function cargarPromotores() {
-  const res = await fetch('/api/promotores');
-  if (res.ok) {
-    cachePromotores = await res.json();
-    actualizarDatalistPromotores();
-    if (!esCapturista()) {
-      renderizarPromotores();
-      renderizarAvancePromotores();
+function aplicarPendientesOfflineEnCachePromotores(listaServidor) {
+  const cola = obtenerColaOffline();
+  if (cola.length === 0) return listaServidor;
+
+  const resultado = listaServidor.map(item => ({ ...item }));
+  cola.forEach((accion, idx) => {
+    if (accion.tipo === 'promotor_nuevo') {
+      resultado.unshift({
+        id: `offline_prom_${accion.uid || idx}`,
+        nombre: String(accion.body?.nombre || '').trim().toUpperCase(),
+        telefono: accion.body?.telefono || '',
+        seccion: String(accion.body?.seccion || '').trim().padStart(4, '0'),
+        localidad: accion.body?.localidad || '',
+        _pendienteOffline: true
+      });
     }
+  });
+  return resultado;
+}
+
+async function cargarPromotores() {
+  try {
+    const res = await fetch('/api/promotores');
+    if (res.ok) {
+      const datos = await res.json();
+      guardarCacheLocalDatos(CLAVE_CACHE_PROM, datos);
+      cachePromotores = aplicarPendientesOfflineEnCachePromotores(datos);
+      actualizarDatalistPromotores();
+      if (!esCapturista()) {
+        renderizarPromotores();
+        renderizarAvancePromotores();
+      }
+      return;
+    }
+  } catch (err) {
+    if (!esErrorDeRed(err)) console.error('Error cargando promotores:', err);
+  }
+
+  const respaldo = leerCacheLocalDatos(CLAVE_CACHE_PROM);
+  cachePromotores = aplicarPendientesOfflineEnCachePromotores(respaldo);
+  actualizarDatalistPromotores();
+  if (!esCapturista()) {
+    renderizarPromotores();
+    renderizarAvancePromotores();
   }
 }
 
@@ -589,6 +1072,7 @@ function renderizarPromotores() {
   const meta = paginarLista('promotores', filtrados, `${fSec}|${fBusq}`);
 
   tbody.innerHTML = meta.itemsPagina.map(p => {
+    const esLocalOffline = String(p.id).startsWith('offline_');
     const nombreProm = String(p.nombre || '').trim().toUpperCase();
     const totalReferidos = cacheSimpatizantes.filter(
       s => !s.es_externo && String(s.referencia || '').trim().toUpperCase() === nombreProm
@@ -597,13 +1081,18 @@ function renderizarPromotores() {
     return `
       <tr>
         <td><span class="badge badge-morado">${p.seccion}</span></td>
-        <td><strong>${p.nombre}</strong></td>
+        <td>
+          <strong>${p.nombre}</strong>
+          ${p._pendienteOffline ? ' <span class="badge badge-ambar">⏳ Sync</span>' : ''}
+        </td>
         <td>${p.telefono || ''}</td>
         <td>${p.localidad || ''}</td>
         <td><span class="badge badge-verde">${totalReferidos} / ${META_SIMPATIZANTES_PROMOTOR}</span></td>
         <td class="no-print">
-          <button type="button" class="btn btn-sm btn-editar" onclick="editarPromotor(${p.id})">Editar</button>
-          <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarPromotor(${p.id})">Eliminar</button>
+          ${esLocalOffline
+            ? '<span style="color:#b45309; font-size:0.8rem; font-weight:600;">Guardado en equipo</span>'
+            : `<button type="button" class="btn btn-sm btn-editar" onclick="editarPromotor(${p.id})">Editar</button>
+               <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarPromotor(${p.id})">Eliminar</button>`}
         </td>
       </tr>
     `;
@@ -631,23 +1120,49 @@ async function guardarPromotor(e) {
   const url = id ? `/api/promotores/${id}/editar` : '/api/promotores';
   const method = id ? 'PATCH' : 'POST';
 
-  const res = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
 
-  if (res.ok) {
-    resetFormPromotor();
-    await cargarPromotores();
-    if (esCapturista()) {
-      mostrarEstadoINE('promotor', 'Promotor guardado correctamente. Listo para el siguiente registro.', 'ok');
-    } else if (esSuperUsuario()) {
-      renderizarAvances();
+    if (res.ok) {
+      resetFormPromotor();
+      await cargarPromotores();
+      if (esCapturista()) {
+        mostrarEstadoINE('promotor', 'Promotor guardado correctamente. Listo para el siguiente registro.', 'ok');
+      } else if (esSuperUsuario()) {
+        renderizarAvances();
+      }
+    } else {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'Error al guardar promotor.');
     }
-  } else {
-    const data = await res.json().catch(() => ({}));
-    alert(data.error || 'Error al guardar promotor.');
+  } catch (err) {
+    if (esErrorDeRed(err) && !id) {
+      encolarAccionOffline({
+        tipo: 'promotor_nuevo',
+        url: '/api/promotores',
+        method: 'POST',
+        body: payload
+      });
+      resetFormPromotor();
+      const baseLocal = leerCacheLocalDatos(CLAVE_CACHE_PROM);
+      cachePromotores = aplicarPendientesOfflineEnCachePromotores(baseLocal);
+      actualizarDatalistPromotores();
+      if (!esCapturista()) renderizarPromotores();
+
+      mostrarEstadoINE(
+        'promotor',
+        '📡 Sin internet: promotor guardado localmente en este dispositivo. Se subirá automáticamente al recuperar conexión.',
+        'alerta'
+      );
+    } else if (esErrorDeRed(err) && id) {
+      alert('No es posible editar promotores existentes sin conexión a internet.');
+    } else {
+      alert('Error de conexión al guardar promotor.');
+    }
   }
 }
 

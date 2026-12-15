@@ -71,6 +71,11 @@ function normalizarSeccion(sec) {
   return digitos ? digitos.padStart(4, '0') : '';
 }
 
+function normalizarCasillaTipo(tipo) {
+  const limpio = normalizarTexto(tipo || 'B1').replace(/[^A-Z0-9]/g, '');
+  return limpio || 'B1';
+}
+
 function normalizarListaZonas(zonasRaw, zonaFallback) {
   let arr = [];
   if (Array.isArray(zonasRaw)) {
@@ -419,6 +424,8 @@ async function inicializarTablasJornada() {
       creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
+    ALTER TABLE jornada_incidencias ADD COLUMN IF NOT EXISTS casilla_tipo VARCHAR(10) DEFAULT 'B1';
+
     CREATE TABLE IF NOT EXISTS jornada_actas (
       id SERIAL PRIMARY KEY,
       seccion VARCHAR(10) NOT NULL,
@@ -469,6 +476,7 @@ async function inicializarBD() {
       referencia VARCHAR(200),
       asistio BOOLEAN DEFAULT FALSE,
       es_externo BOOLEAN DEFAULT FALSE,
+      casilla_tipo VARCHAR(10),
       estructura_id INTEGER,
       creado_en TIMESTAMP DEFAULT NOW()
     );
@@ -476,6 +484,7 @@ async function inicializarBD() {
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS curp VARCHAR(30);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS clave_elector VARCHAR(30);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS es_externo BOOLEAN DEFAULT FALSE;
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS casilla_tipo VARCHAR(10);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS estructura_id INTEGER;
 
     CREATE TABLE IF NOT EXISTS promotores (
@@ -1140,7 +1149,7 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
     const soloBasico = String(req.query.basico || '') === '1';
 
     const consulta = soloBasico
-      ? 'SELECT id, nombre, seccion, asistio FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
+      ? 'SELECT id, nombre, seccion, asistio, casilla_tipo FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC'
       : 'SELECT * FROM simpatizantes WHERE seccion = $1 ORDER BY nombre ASC';
 
     const result = await pool.query(consulta, [sec]);
@@ -1153,7 +1162,7 @@ app.get('/api/simpatizantes/:seccion', async (req, res) => {
 
 app.post('/api/simpatizantes/externo', async (req, res) => {
   try {
-    const { nombre, seccion, rol, seccion_asignada } = req.body;
+    const { nombre, seccion, rol, seccion_asignada, casilla_tipo } = req.body;
     const nombreCrudo = String(nombre || '').trim();
 
     if (!nombreCrudo || nombreCrudo.length < 3) {
@@ -1175,6 +1184,8 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
       return res.status(400).json({ error: 'Selecciona una sección electoral válida de Cunduacán.' });
     }
 
+    const casillaNorm = casilla_tipo ? normalizarCasillaTipo(casilla_tipo) : null;
+
     const existentesSec = await pool.query(
       'SELECT id, nombre, asistio, COALESCE(es_externo, FALSE) AS es_externo FROM simpatizantes WHERE seccion = $1',
       [secFinal]
@@ -1195,10 +1206,10 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
 
     const inserted = await pool.query(
       `INSERT INTO simpatizantes (
-        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo
-      ) VALUES ($1, '', '', '', $2, '', 'VOTO EXTERNO (JORNADA)', TRUE, TRUE)
+        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo
+      ) VALUES ($1, '', '', '', $2, '', 'VOTO EXTERNO (JORNADA)', TRUE, TRUE, $3)
       RETURNING *`,
-      [nombreNorm, secFinal]
+      [nombreNorm, secFinal, casillaNorm]
     );
 
     res.json({ ok: true, registro: inserted.rows[0] });
@@ -1210,7 +1221,7 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
 
 app.post('/api/simpatizantes', async (req, res) => {
   try {
-    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, es_externo, asistio } = req.body;
+    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, es_externo, asistio, casilla_tipo } = req.body;
     if (tieneAcentos(nombre)) {
       return res.status(400).json({
         error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
@@ -1220,9 +1231,10 @@ app.post('/api/simpatizantes', async (req, res) => {
     const esExt = Boolean(es_externo);
     const asisFinal = esExt ? true : Boolean(asistio);
     const refFinal = esExt ? 'VOTO EXTERNO (JORNADA)' : normalizarTexto(referencia);
+    const casNorm = casilla_tipo ? normalizarCasillaTipo(casilla_tipo) : null;
 
     await pool.query(
-      'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
       [
         normalizarTexto(nombre),
         normalizarCodigoINE(curp),
@@ -1232,7 +1244,8 @@ app.post('/api/simpatizantes', async (req, res) => {
         normalizarTexto(localidad),
         refFinal,
         asisFinal,
-        esExt
+        esExt,
+        casNorm
       ]
     );
     res.json({ ok: true });
@@ -1273,7 +1286,8 @@ app.patch('/api/simpatizantes/:id/editar', async (req, res) => {
 
 app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
   try {
-    const { asistio, rol, seccion_asignada } = req.body;
+    const { asistio, rol, seccion_asignada, casilla_tipo } = req.body;
+    const casNorm = casilla_tipo ? normalizarCasillaTipo(casilla_tipo) : null;
 
     if (rol === 'pase_lista') {
       if (!asistio) {
@@ -1281,8 +1295,10 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
       }
       const sec = normalizarSeccion(seccion_asignada);
       const result = await pool.query(
-        'UPDATE simpatizantes SET asistio = TRUE WHERE id = $1 AND seccion = $2 AND asistio = FALSE',
-        [req.params.id, sec]
+        `UPDATE simpatizantes
+         SET asistio = TRUE, casilla_tipo = COALESCE($3, casilla_tipo)
+         WHERE id = $1 AND seccion = $2 AND asistio = FALSE`,
+        [req.params.id, sec, casNorm]
       );
       if (result.rowCount === 0) {
         return res.status(403).json({ error: 'Este registro ya fue confirmado y bloqueado o no pertenece a tu sección.' });
@@ -1290,7 +1306,12 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
       return res.json({ ok: true });
     }
 
-    await pool.query('UPDATE simpatizantes SET asistio = $1 WHERE id = $2', [Boolean(asistio), req.params.id]);
+    await pool.query(
+      `UPDATE simpatizantes
+       SET asistio = $1, casilla_tipo = CASE WHEN $1 = TRUE AND $2 IS NOT NULL THEN $2 ELSE casilla_tipo END
+       WHERE id = $3`,
+      [Boolean(asistio), casNorm, req.params.id]
+    );
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -1935,7 +1956,7 @@ app.get('/api/jornada/casillas', async (_req, res) => {
 app.post('/api/jornada/casillas', async (req, res) => {
   try {
     const seccion = normalizarSeccion(req.body.seccion);
-    const tipo = normalizarTexto(req.body.tipo || 'B1') || 'B1';
+    const tipo = normalizarCasillaTipo(req.body.tipo || 'B1');
     const ubicacion = normalizarTexto(req.body.ubicacion || '');
     const lista_nominal = Math.max(0, Number(req.body.lista_nominal) || 0);
     const rc_nombre = normalizarTexto(req.body.rc_nombre || '');
@@ -2039,7 +2060,7 @@ app.get('/api/jornada/incidencias', async (_req, res) => {
 app.post('/api/jornada/incidencias', async (req, res) => {
   try {
     const seccion = normalizarSeccion(req.body.seccion);
-    const casilla_tipo = normalizarTexto(req.body.casilla_tipo || 'B1') || 'B1';
+    const casilla_tipo = normalizarCasillaTipo(req.body.casilla_tipo || 'B1');
     const tipo = normalizarTexto(req.body.tipo || 'OTRA INCIDENCIA') || 'OTRA INCIDENCIA';
     const gravedad = ['BAJA', 'MEDIA', 'ALTA'].includes(normalizarTexto(req.body.gravedad))
       ? normalizarTexto(req.body.gravedad)
@@ -2107,7 +2128,7 @@ app.get('/api/jornada/actas', async (_req, res) => {
 app.post('/api/jornada/actas', async (req, res) => {
   try {
     const seccion = normalizarSeccion(req.body.seccion);
-    const casilla_tipo = normalizarTexto(req.body.casilla_tipo || 'B1') || 'B1';
+    const casilla_tipo = normalizarCasillaTipo(req.body.casilla_tipo || 'B1');
     const eleccion = normalizarTexto(req.body.eleccion || 'MUNICIPAL') || 'MUNICIPAL';
     const votos_propios = Math.max(0, Number(req.body.votos_propios) || 0);
     const votos_oponentes = Math.max(0, Number(req.body.votos_oponentes) || 0);

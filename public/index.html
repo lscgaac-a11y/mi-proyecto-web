@@ -414,83 +414,246 @@
       </section>
 
       <!-- ==========================================
-           3. PASE DE LISTA Y REGISTRO RÁPIDO DE VOTO EXTERNO
+           3. PASE DE LISTA, APERTURA DE CASILLA Y REGISTRO DE VOTO EXTERNO
            ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
-        <div id="pl-kpi-grid" class="grid-kpi">
-          <div class="kpi-card">
-            <span class="kpi-label">Total Votantes (Global)</span>
-            <span id="pl-global" class="kpi-valor verde">0</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Votos Nuestros</span>
-            <span id="pl-asistieron" class="kpi-valor">0</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Votos Externos</span>
-            <span id="pl-externos" class="kpi-valor" style="color:#ea580c;">0</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Pendientes en Lista</span>
-            <span id="pl-pendientes" class="kpi-valor">0</span>
-          </div>
-        </div>
-
-        <!-- 1. BÚSQUEDA Y CONFIRMACIÓN EN LISTA (ARRIBA) -->
-        <div class="card">
-          <div id="pl-header-tabla" class="card-header-flex">
-            <h3 id="pl-titulo-tabla">Buscar en Lista</h3>
-            <div id="pl-acciones-export" class="acciones-excel no-print">
-              <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelPaseLista()">📥 Exportar Excel</button>
-              <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFPaseLista()">📄 Exportar PDF</button>
-            </div>
-          </div>
-
-          <div class="filtros-bar no-print">
-            <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
-            <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre (sin acentos)..." oninput="renderizarPaseLista()" />
-            <select id="pl-filtro-origen" onchange="renderizarPaseLista()">
-              <option value="todos">Todos (Nuestros y Externos)</option>
-              <option value="propios">Solo Nuestros (En Lista)</option>
-              <option value="externos">Solo Votos Externos</option>
-            </select>
-            <select id="pl-filtro-estado" onchange="renderizarPaseLista()">
-              <option value="todos">Todos los estados</option>
-              <option value="no">Pendientes por confirmar</option>
-              <option value="si">Asistencia confirmada</option>
-            </select>
-          </div>
-
-          <div class="tabla-wrap">
-            <table>
-              <thead></thead>
-              <tbody id="tabla-pase-lista-body"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- 2. CAPTURA RÁPIDA DE VOTO EXTERNO (ABAJO) -->
-        <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
+        <!-- PASO 1 (BLOQUEANTE PARA PASE_LISTA HASTA COMPLETAR APERTURA DE CASILLA) -->
+        <div id="card-apertura-casilla-pl" class="card oculto" style="border-left: 4px solid var(--morado-principal);">
           <div class="card-header-flex" style="margin-bottom:8px;">
-            <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
-          </div>
-          <p id="pl-ext-instruccion" style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
-            Si la persona no aparece en la búsqueda de arriba, escribe su nombre completo <strong>sin acentos</strong> (igual que en la credencial INE) para registrarla.
-          </p>
-          <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
-            <div class="campo" style="grid-column: span 2;">
-              <label for="pl-ext-nombre">Nombre Completo (Sin acentos) *</label>
-              <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
+            <div>
+              <h3 style="margin:0; color:var(--morado-oscuro);">🏛️ Paso 1: Apertura de Casilla Obligatoria</h3>
+              <small id="pl-apertura-subtitulo" style="color:#6b7280; font-size:0.84rem;">
+                Completa la instalación de tu casilla para desbloquear la lista de votantes, incidencias y acta final.
+              </small>
             </div>
-            <div id="grupo-pl-ext-seccion" class="campo">
-              <label for="pl-ext-seccion">Sección Electoral *</label>
-              <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+          </div>
+
+          <form id="form-pl-apertura-casilla" class="form-grid" autocomplete="off">
+            <div class="campo">
+              <label for="pl-ap-seccion">Sección Asignada</label>
+              <input type="text" id="pl-ap-seccion" readonly style="background:#f3f4f6; font-weight:700;" />
+            </div>
+            <div class="campo">
+              <label for="pl-ap-tipo">Tipo de Casilla *</label>
+              <select id="pl-ap-tipo" required>
+                <option value="B1">B1 (Básica 1)</option>
+                <option value="C1">C1 (Contigua 1)</option>
+                <option value="C2">C2 (Contigua 2)</option>
+                <option value="C3">C3 (Contigua 3)</option>
+                <option value="E1">E1 (Extraordinaria 1)</option>
+              </select>
+            </div>
+            <div class="campo">
+              <label for="pl-ap-hora">Hora de Instalación *</label>
+              <input type="text" id="pl-ap-hora" required autocomplete="off" placeholder="07:45" />
+            </div>
+            <div class="campo">
+              <label for="pl-ap-lista">Lista Nominal de la Casilla</label>
+              <input type="number" id="pl-ap-lista" min="0" placeholder="Ej. 650" />
+            </div>
+            <div class="campo">
+              <label for="pl-ap-rc">Representante de Casilla (RC)</label>
+              <input type="text" id="pl-ap-rc" autocomplete="off" placeholder="NOMBRE DEL RC" />
+            </div>
+            <div class="campo">
+              <label for="pl-ap-rg">Representante General (RG)</label>
+              <input type="text" id="pl-ap-rg" autocomplete="off" placeholder="NOMBRE DEL RG" />
+            </div>
+            <div class="campo campo-completo">
+              <label for="pl-ap-ubicacion">Ubicación / Domicilio de la Casilla *</label>
+              <input type="text" id="pl-ap-ubicacion" required autocomplete="off" placeholder="ESCUELA PRIMARIA / DOMICILIO" />
+            </div>
+            <div class="campo campo-completo">
+              <label for="pl-ap-obs">Observaciones de Apertura</label>
+              <input type="text" id="pl-ap-obs" autocomplete="off" placeholder="Boletas completas, funcionarios presentes, etc." />
             </div>
             <div class="campo-acciones">
-              <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Externo</button>
+              <button type="submit" class="btn btn-verde">✓ Confirmar Apertura y Desbloquear Lista</button>
             </div>
           </form>
-          <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          <div id="pl-ap-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+        </div>
+
+        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS (PASE DE LISTA / INCIDENCIAS / CIERRE Y ACTA) -->
+        <div id="card-barra-casilla-activa" class="card oculto" style="border-left: 4px solid #15803d; margin-bottom:14px;">
+          <div class="card-header-flex" style="margin-bottom:10px;">
+            <div>
+              <strong id="pl-casilla-activa-badge" style="color:var(--morado-oscuro); font-size:0.96rem;">Sección 0000 · Casilla B1 · INSTALADA</strong>
+              <div id="pl-casilla-activa-detalle" style="font-size:0.82rem; color:#6b7280; margin-top:2px;"></div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" id="pl-subtab-lista" class="btn btn-sm btn-morado" onclick="cambiarSubtabOperadorCasilla('lista')">✅ Pase de Lista</button>
+              <button type="button" id="pl-subtab-incidencia" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('incidencia')">🚨 Incidencias</button>
+              <button type="button" id="pl-subtab-cierre" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('cierre')">🔒 Cierre y Acta Final</button>
+              <button type="button" id="pl-btn-cambiar-casilla" class="btn btn-sm btn-gris" onclick="cambiarCasillaOperador()">Cambiar Casilla</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- BLOQUE OPERATIVO PRINCIPAL DE PASE DE LISTA -->
+        <div id="pl-bloque-operativo">
+          <div id="pl-kpi-grid" class="grid-kpi">
+            <div class="kpi-card">
+              <span class="kpi-label">Total Votantes (Global)</span>
+              <span id="pl-global" class="kpi-valor verde">0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Votos Nuestros</span>
+              <span id="pl-asistieron" class="kpi-valor">0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Votos Externos</span>
+              <span id="pl-externos" class="kpi-valor" style="color:#ea580c;">0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Pendientes en Lista</span>
+              <span id="pl-pendientes" class="kpi-valor">0</span>
+            </div>
+          </div>
+
+          <!-- 1. BÚSQUEDA Y CONFIRMACIÓN EN LISTA (ARRIBA) -->
+          <div class="card">
+            <div id="pl-header-tabla" class="card-header-flex">
+              <h3 id="pl-titulo-tabla">Buscar en Lista</h3>
+              <div id="pl-acciones-export" class="acciones-excel no-print">
+                <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelPaseLista()">📥 Exportar Excel</button>
+                <button type="button" class="btn btn-sm btn-morado" onclick="exportarPDFPaseLista()">📄 Exportar PDF</button>
+              </div>
+            </div>
+
+            <div class="filtros-bar no-print">
+              <input type="text" id="pl-filtro-seccion" placeholder="Filtrar por sección..." oninput="renderizarPaseLista()" />
+              <input type="text" id="pl-filtro-nombre" placeholder="Buscar por nombre (sin acentos)..." oninput="renderizarPaseLista()" />
+              <select id="pl-filtro-origen" onchange="renderizarPaseLista()">
+                <option value="todos">Todos (Nuestros y Externos)</option>
+                <option value="propios">Solo Nuestros (En Lista)</option>
+                <option value="externos">Solo Votos Externos</option>
+              </select>
+              <select id="pl-filtro-estado" onchange="renderizarPaseLista()">
+                <option value="todos">Todos los estados</option>
+                <option value="no">Pendientes por confirmar</option>
+                <option value="si">Asistencia confirmada</option>
+              </select>
+            </div>
+
+            <div class="tabla-wrap">
+              <table>
+                <thead></thead>
+                <tbody id="tabla-pase-lista-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2. CAPTURA RÁPIDA DE VOTO EXTERNO (ABAJO) -->
+          <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
+            <div class="card-header-flex" style="margin-bottom:8px;">
+              <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
+            </div>
+            <p id="pl-ext-instruccion" style="font-size:0.84rem; color:#6b7280; margin-bottom:10px;">
+              Si la persona no aparece en la búsqueda de arriba, escribe su nombre completo <strong>sin acentos</strong> (igual que en la credencial INE) para registrarla.
+            </p>
+            <form id="form-voto-externo" class="form-grid" autocomplete="off" onsubmit="registrarVotoExternoRapido(event)">
+              <div class="campo" style="grid-column: span 2;">
+                <label for="pl-ext-nombre">Nombre Completo (Sin acentos) *</label>
+                <input type="text" id="pl-ext-nombre" required autocomplete="off" placeholder="EJ. LOPEZ HERNANDEZ ROBERTO" />
+              </div>
+              <div id="grupo-pl-ext-seccion" class="campo">
+                <label for="pl-ext-seccion">Sección Electoral *</label>
+                <input type="text" id="pl-ext-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" id="btn-guardar-voto-externo" class="btn btn-morado">➕ Registrar Externo</button>
+              </div>
+            </form>
+            <div id="pl-ext-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          </div>
+        </div>
+
+        <!-- BLOQUE DE INCIDENCIAS EN LA CASILLA DEL OPERADOR -->
+        <div id="pl-bloque-incidencia" class="card oculto no-print" style="border-left: 4px solid #dc2626;">
+          <h3>🚨 Reportar Incidencia de Esta Casilla</h3>
+          <form id="form-pl-incidencia" class="form-grid" autocomplete="off" onsubmit="guardarIncidenciaDesdeOperador(event)">
+            <div class="campo">
+              <label for="pl-inc-tipo">Tipo de Incidencia</label>
+              <select id="pl-inc-tipo">
+                <option value="INSTALACION TARDIA">Instalación tardía</option>
+                <option value="AUSENCIA FUNCIONARIOS">Ausencia de funcionarios</option>
+                <option value="PROPAGANDA O COACCION">Propaganda o coacción</option>
+                <option value="IMPEDIMENTO A REPRESENTANTES">Impedimento a RC/RG</option>
+                <option value="SUSPENSION DE VOTACION">Suspensión de votación</option>
+                <option value="OTRA INCIDENCIA">Otra incidencia</option>
+              </select>
+            </div>
+            <div class="campo">
+              <label for="pl-inc-gravedad">Gravedad</label>
+              <select id="pl-inc-gravedad">
+                <option value="BAJA">BAJA</option>
+                <option value="MEDIA" selected>MEDIA</option>
+                <option value="ALTA">ALTA</option>
+              </select>
+            </div>
+            <div class="campo campo-completo">
+              <label for="pl-inc-descripcion">Descripción de los Hechos *</label>
+              <input type="text" id="pl-inc-descripcion" required autocomplete="off" placeholder="Describe lo ocurrido en la casilla y la hora" />
+            </div>
+            <div class="campo" style="display:flex; align-items:center; gap:8px;">
+              <input type="checkbox" id="pl-inc-protesta" style="width:18px; height:18px;" />
+              <label for="pl-inc-protesta" style="margin:0;">Se presentó Escrito de Protesta</label>
+            </div>
+            <div class="campo-acciones">
+              <button type="submit" class="btn btn-rojo">🚨 Guardar Incidencia</button>
+            </div>
+          </form>
+          <div id="pl-inc-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+        </div>
+
+        <!-- BLOQUE DE CIERRE Y ACTA FINAL + COMPARATIVA CON PASE DE LISTA -->
+        <div id="pl-bloque-cierre" class="card oculto no-print" style="border-left: 4px solid var(--morado-principal);">
+          <h3>🔒 Cierre de Casilla y Captura de Acta Final</h3>
+          <form id="form-pl-cierre-acta" class="form-grid" autocomplete="off" onsubmit="guardarCierreYActaOperador(event)">
+            <div class="campo">
+              <label for="pl-cie-hora">Hora de Cierre</label>
+              <input type="text" id="pl-cie-hora" autocomplete="off" placeholder="18:05" />
+            </div>
+            <div class="campo">
+              <label for="pl-act-eleccion">Elección</label>
+              <select id="pl-act-eleccion">
+                <option value="MUNICIPAL">MUNICIPAL</option>
+                <option value="DISTRITO LOCAL">DISTRITO LOCAL</option>
+                <option value="DISTRITO FEDERAL">DISTRITO FEDERAL</option>
+                <option value="GUBERNATURA">GUBERNATURA</option>
+              </select>
+            </div>
+            <div class="campo">
+              <label for="pl-act-folio">Folio de Acta</label>
+              <input type="text" id="pl-act-folio" autocomplete="off" placeholder="ACTA-001" />
+            </div>
+            <div class="campo">
+              <label for="pl-act-propios">Votos Propios en Acta *</label>
+              <input type="number" id="pl-act-propios" min="0" value="0" required oninput="actualizarComparativaCierreOperador()" />
+            </div>
+            <div class="campo">
+              <label for="pl-act-oponentes">Votos Oponentes (Suma) *</label>
+              <input type="number" id="pl-act-oponentes" min="0" value="0" required />
+            </div>
+            <div class="campo">
+              <label for="pl-act-nulos">Votos Nulos *</label>
+              <input type="number" id="pl-act-nulos" min="0" value="0" required />
+            </div>
+            <div class="campo">
+              <label for="pl-act-sobrantes">Boletas Sobrantes</label>
+              <input type="number" id="pl-act-sobrantes" min="0" value="0" />
+            </div>
+            <div class="campo campo-completo">
+              <div id="pl-comparativa-box" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:12px; font-size:0.88rem; color:var(--morado-oscuro);">
+                <strong>Comparativa con Pase de Lista:</strong> Captura los votos propios del acta para contrastar contra los confirmados en la casilla/sección.
+              </div>
+            </div>
+            <div class="campo-acciones">
+              <button type="submit" class="btn btn-verde">✓ Cerrar Casilla y Guardar Acta</button>
+            </div>
+          </form>
+          <div id="pl-cie-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
       </section>
 
@@ -1244,7 +1407,8 @@
                   <tr>
                     <th>Sección / Casilla</th>
                     <th>Elección</th>
-                    <th>Propios</th>
+                    <th>Propios (Acta)</th>
+                    <th>Confirmados Lista</th>
                     <th>Oponentes</th>
                     <th>Nulos</th>
                     <th>Total Votos</th>

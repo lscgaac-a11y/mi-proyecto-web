@@ -16,7 +16,7 @@ function normalizarSeccionJE(sec) {
   return limpio ? limpio.padStart(4, '0') : '';
 }
 
-function obtenerConfirmadosPaseListaPorSeccion(seccion) {
+function obtenerConfirmadosPaseListaPorSeccion(seccion, casillaTipo = '') {
   const secNorm = normalizarSeccionJE(seccion);
   if (!secNorm) return 0;
 
@@ -30,9 +30,255 @@ function obtenerConfirmadosPaseListaPorSeccion(seccion) {
     }
   }
 
-  return fuenteSimp.filter(
+  const enSeccion = fuenteSimp.filter(
     s => normalizarSeccionJE(s.seccion) === secNorm && Boolean(s.asistio)
-  ).length;
+  );
+
+  if (casillaTipo) {
+    const casNorm = String(casillaTipo).trim().toUpperCase();
+    const conCasilla = enSeccion.filter(
+      s => String(s.casilla_tipo || '').trim().toUpperCase() === casNorm
+    );
+    if (conCasilla.length > 0) return conCasilla.length;
+  }
+
+  return enSeccion.length;
+}
+
+function cambiarSubtabOperadorCasilla(subtab) {
+  const bloqueLista = document.getElementById('pl-bloque-operativo');
+  const bloqueInc = document.getElementById('pl-bloque-incidencia');
+  const bloqueCierre = document.getElementById('pl-bloque-cierre');
+
+  const btnLista = document.getElementById('pl-subtab-lista');
+  const btnInc = document.getElementById('pl-subtab-incidencia');
+  const btnCierre = document.getElementById('pl-subtab-cierre');
+
+  if (bloqueLista) bloqueLista.classList.toggle('oculto', subtab !== 'lista');
+  if (bloqueInc) bloqueInc.classList.toggle('oculto', subtab !== 'incidencia');
+  if (bloqueCierre) bloqueCierre.classList.toggle('oculto', subtab !== 'cierre');
+
+  [
+    [btnLista, subtab === 'lista'],
+    [btnInc, subtab === 'incidencia'],
+    [btnCierre, subtab === 'cierre']
+  ].forEach(([btn, activo]) => {
+    if (!btn) return;
+    btn.classList.toggle('btn-morado', activo);
+    btn.classList.toggle('btn-gris', !activo);
+  });
+
+  if (subtab === 'cierre') {
+    const inpHora = document.getElementById('pl-cie-hora');
+    if (inpHora && !inpHora.value) {
+      inpHora.value = new Date().toLocaleTimeString('es-MX', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+    }
+    actualizarComparativaCierreOperador();
+  }
+}
+
+function actualizarComparativaCierreOperador() {
+  const box = document.getElementById('pl-comparativa-box');
+  if (!box) return;
+
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+  const secNorm = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
+  const casTipo = String(casillaActiva?.tipo || '').trim().toUpperCase();
+  const votosPropios = Math.max(0, Number(document.getElementById('pl-act-propios')?.value) || 0);
+  const confirmados = obtenerConfirmadosPaseListaPorSeccion(secNorm, casTipo);
+  const dif = votosPropios - confirmados;
+  const textoDif = dif > 0 ? `+${dif}` : `${dif}`;
+
+  box.innerHTML = `
+    <strong>Comparativa · Sección ${secNorm || '----'}${casTipo ? ` (${casTipo})` : ''}:</strong>
+    Votos Propios en Acta: <strong>${votosPropios}</strong> ·
+    Confirmados en Pase de Lista: <strong>${confirmados}</strong> ·
+    Diferencia (Δ): <strong style="color:${dif >= 0 ? '#15803d' : '#b45309'};">${textoDif}</strong>
+  `;
+}
+
+async function guardarIncidenciaDesdeOperador(e) {
+  e.preventDefault();
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+  const seccion = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
+  const casillaTipo = String(casillaActiva?.tipo || 'B1').trim().toUpperCase();
+  const descripcion = String(document.getElementById('pl-inc-descripcion')?.value || '').trim();
+
+  if (!seccion || seccion.length !== 4 || !descripcion) {
+    mostrarEstadoJornada('pl-inc-estado', 'Completa la descripción de la incidencia.', 'alerta');
+    return;
+  }
+
+  const payload = {
+    seccion,
+    casilla_tipo: casillaTipo,
+    tipo: document.getElementById('pl-inc-tipo')?.value || 'OTRA INCIDENCIA',
+    gravedad: document.getElementById('pl-inc-gravedad')?.value || 'MEDIA',
+    descripcion,
+    escrito_protesta: Boolean(document.getElementById('pl-inc-protesta')?.checked),
+    estado: 'ABIERTA',
+    reportado_por: usuarioActual?.usuario || 'pase_lista'
+  };
+
+  try {
+    const res = await fetch('/api/jornada/incidencias', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      mostrarEstadoJornada('pl-inc-estado', data.error || 'No se pudo guardar la incidencia.', 'error');
+      return;
+    }
+
+    document.getElementById('form-pl-incidencia').reset();
+    mostrarEstadoJornada('pl-inc-estado', `✓ Incidencia guardada en Sección ${seccion} · Casilla ${casillaTipo}.`, 'ok');
+    await cargarJornadaElectoral();
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      encolarAccionOffline({
+        tipo: 'je_incidencia_nueva',
+        url: '/api/jornada/incidencias',
+        method: 'POST',
+        body: payload
+      });
+      document.getElementById('form-pl-incidencia').reset();
+      cacheJornadaIncidencias = aplicarColaOfflineIncidencias(leerCacheLocalDatos(CLAVE_CACHE_JE_INCIDENCIAS));
+      actualizarKPIsJornada();
+      renderizarIncidenciasJornada();
+      mostrarEstadoJornada(
+        'pl-inc-estado',
+        `📡 Sin internet: incidencia guardada en el dispositivo para sincronizar.`,
+        'alerta'
+      );
+    } else {
+      mostrarEstadoJornada('pl-inc-estado', 'Error de conexión al guardar la incidencia.', 'error');
+    }
+  }
+}
+
+async function guardarCierreYActaOperador(e) {
+  e.preventDefault();
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+  const seccion = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
+  const casillaTipo = String(casillaActiva?.tipo || 'B1').trim().toUpperCase();
+  const horaCierre = String(document.getElementById('pl-cie-hora')?.value || '').trim() ||
+    new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+  if (!seccion || seccion.length !== 4) {
+    mostrarEstadoJornada('pl-cie-estado', 'No se encontró una sección válida para cerrar.', 'alerta');
+    return;
+  }
+
+  const payloadActa = {
+    seccion,
+    casilla_tipo: casillaTipo,
+    eleccion: document.getElementById('pl-act-eleccion')?.value || 'MUNICIPAL',
+    folio_acta: String(document.getElementById('pl-act-folio')?.value || '').trim().toUpperCase(),
+    votos_propios: Math.max(0, Number(document.getElementById('pl-act-propios')?.value) || 0),
+    votos_oponentes: Math.max(0, Number(document.getElementById('pl-act-oponentes')?.value) || 0),
+    votos_nulos: Math.max(0, Number(document.getElementById('pl-act-nulos')?.value) || 0),
+    boletas_sobrantes: Math.max(0, Number(document.getElementById('pl-act-sobrantes')?.value) || 0),
+    validada: false,
+    capturado_por: usuarioActual?.usuario || 'pase_lista'
+  };
+
+  const payloadCasilla = {
+    seccion,
+    tipo: casillaTipo,
+    estado: 'CERRADA',
+    hora_cierre: horaCierre,
+    ubicacion: casillaActiva?.ubicacion || '',
+    lista_nominal: casillaActiva?.lista_nominal || 0,
+    rc_nombre: casillaActiva?.rc_nombre || '',
+    rg_nombre: casillaActiva?.rg_nombre || '',
+    hora_instalacion: casillaActiva?.hora_instalacion || ''
+  };
+
+  try {
+    const [resActa, resCas] = await Promise.all([
+      fetch('/api/jornada/actas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadActa)
+      }),
+      fetch('/api/jornada/casillas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadCasilla)
+      })
+    ]);
+
+    if (!resActa.ok || !resCas.ok) {
+      mostrarEstadoJornada('pl-cie-estado', 'No se pudo guardar el cierre o el acta final.', 'error');
+      return;
+    }
+
+    if (typeof guardarCasillaActivaOperador === 'function') {
+      guardarCasillaActivaOperador({
+        ...(casillaActiva || {}),
+        seccion,
+        tipo: casillaTipo,
+        estado: 'CERRADA',
+        hora_cierre: horaCierre
+      });
+      if (typeof refrescarFlujoOperadorCasilla === 'function') refrescarFlujoOperadorCasilla();
+    }
+
+    actualizarComparativaCierreOperador();
+    mostrarEstadoJornada(
+      'pl-cie-estado',
+      `✓ Casilla ${seccion} (${casillaTipo}) marcada como CERRADA (${horaCierre}) y acta guardada.`,
+      'ok'
+    );
+    await cargarJornadaElectoral();
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      encolarAccionOffline({
+        tipo: 'je_acta_nueva',
+        url: '/api/jornada/actas',
+        method: 'POST',
+        body: payloadActa
+      });
+      encolarAccionOffline({
+        tipo: 'je_casilla_nueva',
+        url: '/api/jornada/casillas',
+        method: 'POST',
+        body: payloadCasilla
+      });
+
+      if (typeof guardarCasillaActivaOperador === 'function') {
+        guardarCasillaActivaOperador({
+          ...(casillaActiva || {}),
+          seccion,
+          tipo: casillaTipo,
+          estado: 'CERRADA',
+          hora_cierre: horaCierre
+        });
+        if (typeof refrescarFlujoOperadorCasilla === 'function') refrescarFlujoOperadorCasilla();
+      }
+
+      cacheJornadaActas = aplicarColaOfflineActas(leerCacheLocalDatos(CLAVE_CACHE_JE_ACTAS));
+      cacheJornadaCasillas = aplicarColaOfflineCasillas(leerCacheLocalDatos(CLAVE_CACHE_JE_CASILLAS));
+      actualizarKPIsJornada();
+      renderizarActasJornada();
+      renderizarCasillasJornada();
+      actualizarComparativaCierreOperador();
+
+      mostrarEstadoJornada(
+        'pl-cie-estado',
+        `📡 Sin internet: cierre y acta de Sección ${seccion} (${casillaTipo}) guardados en el equipo para sincronizar.`,
+        'alerta'
+      );
+    } else {
+      mostrarEstadoJornada('pl-cie-estado', 'Error de conexión al guardar cierre y acta.', 'error');
+    }
+  }
 }
 
 function mostrarEstadoJornada(idCaja, mensaje, tipo = 'info') {
@@ -86,6 +332,9 @@ function cambiarTabJornada(tab) {
 function configurarFormulariosJornada() {
   if (eventosJornadaConfigurados) return;
   eventosJornadaConfigurados = true;
+
+  const formApPl = document.getElementById('form-pl-apertura-casilla');
+  if (formApPl) formApPl.addEventListener('submit', guardarAperturaCasillaOperador);
 
   const formCas = document.getElementById('form-je-casilla');
   if (formCas) formCas.addEventListener('submit', guardarCasillaJornada);
@@ -666,7 +915,7 @@ function renderizarActasJornada() {
         <th>Sección / Casilla</th>
         <th>Elección</th>
         <th>Propios (Acta)</th>
-        <th>Confirmados Lista (Sec.)</th>
+        <th>Confirmados Lista</th>
         <th>Oponentes</th>
         <th>Nulos</th>
         <th>Total Votos</th>
@@ -691,11 +940,12 @@ function renderizarActasJornada() {
 
   tbody.innerHTML = filtradas.map(a => {
     const secNorm = normalizarSeccionJE(a.seccion);
+    const casTipo = String(a.casilla_tipo || 'B1').trim().toUpperCase();
     const propios = Number(a.votos_propios) || 0;
     const oponentes = Number(a.votos_oponentes) || 0;
     const nulos = Number(a.votos_nulos) || 0;
     const total = propios + oponentes + nulos;
-    const confirmadosLista = obtenerConfirmadosPaseListaPorSeccion(secNorm);
+    const confirmadosLista = obtenerConfirmadosPaseListaPorSeccion(secNorm, casTipo);
     const diferencia = propios - confirmadosLista;
     const textoDif = diferencia > 0
       ? `+${diferencia} vs lista`
@@ -704,7 +954,7 @@ function renderizarActasJornada() {
     return `
       <tr>
         <td>
-          <strong>${secNorm}</strong> · ${a.casilla_tipo || 'B1'}
+          <strong>${secNorm}</strong> · ${casTipo}
           ${a._pendienteOffline ? ' <span class="badge badge-ambar">⏳ Sync</span>' : ''}
         </td>
         <td>${a.eleccion || 'MUNICIPAL'}</td>
