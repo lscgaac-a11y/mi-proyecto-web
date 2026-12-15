@@ -60,12 +60,223 @@ let capasPorSeccionMapa = new Map();
 let seccionResaltadaMapa = null;
 
 // ==========================================
-// MODO SIN CONEXIÓN (SERVICE WORKER + COLA OFFLINE + CACHÉ LOCAL)
+// MODO SIN CONEXIÓN (SERVICE WORKER + INDEXEDDB + COLA OFFLINE)
 // ==========================================
+const DB_OFFLINE_NAME = 'territorial_cunduacan_db';
+const DB_OFFLINE_VERSION = 1;
+const STORE_COLA = 'cola_offline';
+const STORE_CACHE = 'cache_datos';
+const STORE_EVIDENCIAS = 'evidencias_fotos';
+
 const CLAVE_COLA_OFFLINE = 'territorial_cola_offline_v1';
 const CLAVE_CACHE_SIMP = 'territorial_cache_simpatizantes_v1';
 const CLAVE_CACHE_PROM = 'territorial_cache_promotores_v1';
+
+let _dbOfflinePromesa = null;
+let _cacheColaOffline = [];
+const _cacheDatosLocales = new Map();
 let sincronizandoOffline = false;
+
+function abrirBDIndexedDB() {
+  if (_dbOfflinePromesa) return _dbOfflinePromesa;
+  if (!('indexedDB' in window)) {
+    _dbOfflinePromesa = Promise.resolve(null);
+    return _dbOfflinePromesa;
+  }
+
+  _dbOfflinePromesa = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_OFFLINE_NAME, DB_OFFLINE_VERSION);
+      req.onupgradeneeded = (ev) => {
+        const db = ev.target.result;
+        if (!db.objectStoreNames.contains(STORE_COLA)) {
+          db.createObjectStore(STORE_COLA, { keyPath: 'uid' });
+        }
+        if (!db.objectStoreNames.contains(STORE_CACHE)) {
+          db.createObjectStore(STORE_CACHE, { keyPath: 'clave' });
+        }
+        if (!db.objectStoreNames.contains(STORE_EVIDENCIAS)) {
+          db.createObjectStore(STORE_EVIDENCIAS, { keyPath: 'slot' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        console.warn('No se pudo abrir IndexedDB, se usará respaldo en memoria.');
+        resolve(null);
+      };
+    } catch {
+      resolve(null);
+    }
+  });
+
+  return _dbOfflinePromesa;
+}
+
+async function idbReemplazarCola(lista) {
+  const db = await abrirBDIndexedDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_COLA, 'readwrite');
+      const store = tx.objectStore(STORE_COLA);
+      store.clear();
+      (lista || []).forEach(item => store.put(item));
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbGuardarCache(clave, datos) {
+  const db = await abrirBDIndexedDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_CACHE, 'readwrite');
+      tx.objectStore(STORE_CACHE).put({
+        clave,
+        datos: Array.isArray(datos) ? datos : [],
+        actualizado_en: new Date().toISOString()
+      });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbLeerTodasCaches() {
+  const db = await abrirBDIndexedDB();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_CACHE, 'readonly');
+      const req = tx.objectStore(STORE_CACHE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function idbLeerColaCompleta() {
+  const db = await abrirBDIndexedDB();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_COLA, 'readonly');
+      const req = tx.objectStore(STORE_COLA).getAll();
+      req.onsuccess = () => {
+        const arr = Array.isArray(req.result) ? req.result : [];
+        arr.sort((a, b) => String(a.creado_en || '').localeCompare(String(b.creado_en || '')));
+        resolve(arr);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function idbGuardarEvidenciaFoto(slot, payload) {
+  const db = await abrirBDIndexedDB();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_EVIDENCIAS, 'readwrite');
+      tx.objectStore(STORE_EVIDENCIAS).put({
+        slot,
+        ...payload
+      });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbLeerEvidenciaFoto(slot) {
+  const db = await abrirBDIndexedDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_EVIDENCIAS, 'readonly');
+      const req = tx.objectStore(STORE_EVIDENCIAS).get(slot);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbEliminarEvidenciaFoto(slot) {
+  const db = await abrirBDIndexedDB();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_EVIDENCIAS, 'readwrite');
+      tx.objectStore(STORE_EVIDENCIAS).delete(slot);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function hidratarEstadoOfflineDesdeIndexedDB() {
+  await abrirBDIndexedDB();
+  const [colaIDB, cachesIDB] = await Promise.all([
+    idbLeerColaCompleta(),
+    idbLeerTodasCaches()
+  ]);
+
+  if (colaIDB.length > 0) {
+    _cacheColaOffline = colaIDB;
+  } else {
+    try {
+      const rawLegado = localStorage.getItem(CLAVE_COLA_OFFLINE);
+      if (rawLegado) {
+        const parsed = JSON.parse(rawLegado);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          _cacheColaOffline = parsed;
+          await idbReemplazarCola(parsed);
+          localStorage.removeItem(CLAVE_COLA_OFFLINE);
+        }
+      }
+    } catch (_) {}
+  }
+
+  cachesIDB.forEach(entry => {
+    if (entry && entry.clave) {
+      _cacheDatosLocales.set(entry.clave, Array.isArray(entry.datos) ? entry.datos : []);
+    }
+  });
+
+  [CLAVE_CACHE_SIMP, CLAVE_CACHE_PROM].forEach(claveLegada => {
+    if (!_cacheDatosLocales.has(claveLegada)) {
+      try {
+        const raw = localStorage.getItem(claveLegada);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            _cacheDatosLocales.set(claveLegada, arr);
+            idbGuardarCache(claveLegada, arr);
+            localStorage.removeItem(claveLegada);
+          }
+        }
+      } catch (_) {}
+    }
+  });
+
+  actualizarBannerOffline();
+}
 
 function registrarServiceWorkerOffline() {
   if (!('serviceWorker' in navigator)) return;
@@ -94,38 +305,25 @@ function esErrorDeRed(err) {
 }
 
 function obtenerColaOffline() {
-  try {
-    const raw = localStorage.getItem(CLAVE_COLA_OFFLINE);
-    const lista = raw ? JSON.parse(raw) : [];
-    return Array.isArray(lista) ? lista : [];
-  } catch {
-    return [];
-  }
+  return Array.isArray(_cacheColaOffline) ? _cacheColaOffline : [];
 }
 
 function guardarColaOffline(lista) {
-  try {
-    localStorage.setItem(CLAVE_COLA_OFFLINE, JSON.stringify(lista));
-  } catch (e) {
-    console.error('No se pudo guardar la cola offline en localStorage:', e);
-  }
+  const normalizada = Array.isArray(lista) ? lista : [];
+  _cacheColaOffline = normalizada;
+  idbReemplazarCola(normalizada);
   actualizarBannerOffline();
 }
 
 function guardarCacheLocalDatos(clave, datos) {
-  try {
-    localStorage.setItem(clave, JSON.stringify(datos || []));
-  } catch (_) {}
+  const lista = Array.isArray(datos) ? datos : [];
+  _cacheDatosLocales.set(clave, lista);
+  idbGuardarCache(clave, lista);
 }
 
 function leerCacheLocalDatos(clave) {
-  try {
-    const raw = localStorage.getItem(clave);
-    const lista = raw ? JSON.parse(raw) : [];
-    return Array.isArray(lista) ? lista : [];
-  } catch {
-    return [];
-  }
+  const mem = _cacheDatosLocales.get(clave);
+  return Array.isArray(mem) ? mem : [];
 }
 
 function encolarAccionOffline(accion) {
@@ -215,7 +413,7 @@ function actualizarBannerOffline() {
     banner.style.borderLeftColor = '#d97706';
     banner.style.color = '#92400e';
     banner.innerHTML = `
-      <span>📡 Modo sin conexión activo · Los registros se guardan en este dispositivo${totalPendientes > 0 ? ` (${totalPendientes} pendiente${totalPendientes === 1 ? '' : 's'} de subir)` : ''}.</span>
+      <span>📡 Modo sin conexión activo · Los registros y fotos se guardan en IndexedDB${totalPendientes > 0 ? ` (${totalPendientes} pendiente${totalPendientes === 1 ? '' : 's'} de subir)` : ''}.</span>
     `;
     return;
   }
@@ -848,7 +1046,7 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
 // ==========================================
 // INICIALIZACIÓN, CATÁLOGOS Y NAVEGACIÓN
 // ==========================================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   registrarServiceWorkerOffline();
   asegurarViewportMovil();
   poblarCatalogosIniciales();
@@ -860,9 +1058,12 @@ document.addEventListener('DOMContentLoaded', () => {
   configurarListenersRedOffline();
   actualizarVistaPreviaLogos();
 
+  await hidratarEstadoOfflineDesdeIndexedDB();
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       cerrarDetalleSeccion();
+      if (typeof cerrarModalEvidenciaFoto === 'function') cerrarModalEvidenciaFoto();
     }
   });
 

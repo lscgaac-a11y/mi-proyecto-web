@@ -1,5 +1,5 @@
 // ==========================================
-// 6. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS, CÓMPUTO Y EVIDENCIAS FOTOGRÁFICAS)
+// 6. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS, CÓMPUTO Y EVIDENCIAS EN INDEXEDDB)
 // ==========================================
 const CLAVE_CACHE_JE_CASILLAS = 'territorial_cache_je_casillas_v1';
 const CLAVE_CACHE_JE_INCIDENCIAS = 'territorial_cache_je_incidencias_v1';
@@ -47,7 +47,7 @@ function obtenerConfirmadosPaseListaPorSeccion(seccion, casillaTipo = '') {
   return enSeccion.length;
 }
 
-// --- EVIDENCIA FOTOGRÁFICA (COMPRESIÓN + VISTA PREVIA + VISOR PARA IMPUGNACIÓN) ---
+// --- EVIDENCIA FOTOGRÁFICA EN INDEXEDDB (COMPRESIÓN + PERSISTENCIA + VISOR PARA IMPUGNACIÓN) ---
 function comprimirImagenEvidencia(archivo, maxAncho = 1100, calidad = 0.72) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -75,33 +75,72 @@ function comprimirImagenEvidencia(archivo, maxAncho = 1100, calidad = 0.72) {
   });
 }
 
-async function procesarFotoEvidenciaInput(e, claveSlot) {
-  const archivo = e.target.files && e.target.files[0];
-  if (!archivo) return;
-
+function pintarVistaPreviaEvidenciaSlot(claveSlot, dataUrl, nombreArchivo) {
+  const imgPrev = document.getElementById(`preview-foto-${claveSlot}`);
+  const btnLimpiar = document.getElementById(`btn-limpiar-foto-${claveSlot}`);
   const estadoEl = document.getElementById(`estado-foto-${claveSlot}`);
-  if (estadoEl) estadoEl.textContent = 'Comprimiendo foto de evidencia...';
 
-  try {
-    const dataUrl = await comprimirImagenEvidencia(archivo);
-    const nombreSeguro = `${claveSlot}_${Date.now()}.jpg`;
-    evidenciasAdjuntasJE.set(claveSlot, {
-      foto: dataUrl,
-      nombre: archivo.name || nombreSeguro,
-      capturada_en: new Date().toISOString()
-    });
-
-    const imgPrev = document.getElementById(`preview-foto-${claveSlot}`);
-    const btnLimpiar = document.getElementById(`btn-limpiar-foto-${claveSlot}`);
+  if (dataUrl) {
     if (imgPrev) {
       imgPrev.src = dataUrl;
       imgPrev.classList.remove('oculto');
     }
     if (btnLimpiar) btnLimpiar.classList.remove('oculto');
     if (estadoEl) {
-      estadoEl.textContent = `✓ Evidencia lista: ${archivo.name || nombreSeguro}`;
+      estadoEl.textContent = `✓ Evidencia guardada en IndexedDB: ${nombreArchivo || claveSlot}`;
       estadoEl.style.color = '#15803d';
     }
+  } else {
+    if (imgPrev) {
+      imgPrev.src = '';
+      imgPrev.classList.add('oculto');
+    }
+    if (btnLimpiar) btnLimpiar.classList.add('oculto');
+    if (estadoEl) {
+      estadoEl.textContent = 'Sin foto adjunta';
+      estadoEl.style.color = '#6b7280';
+    }
+  }
+}
+
+async function restaurarEvidenciasDesdeIndexedDB() {
+  if (typeof idbLeerEvidenciaFoto !== 'function') return;
+  const slots = ['apertura_pl', 'incidencia_pl', 'acta_pl', 'casilla_je', 'incidencia_je', 'acta_je'];
+  for (const slot of slots) {
+    const reg = await idbLeerEvidenciaFoto(slot);
+    if (reg && reg.foto) {
+      evidenciasAdjuntasJE.set(slot, {
+        foto: reg.foto,
+        nombre: reg.nombre || `${slot}.jpg`,
+        capturada_en: reg.capturada_en || ''
+      });
+      pintarVistaPreviaEvidenciaSlot(slot, reg.foto, reg.nombre);
+    }
+  }
+}
+
+async function procesarFotoEvidenciaInput(e, claveSlot) {
+  const archivo = e.target.files && e.target.files[0];
+  if (!archivo) return;
+
+  const estadoEl = document.getElementById(`estado-foto-${claveSlot}`);
+  if (estadoEl) estadoEl.textContent = 'Comprimiendo y guardando foto en IndexedDB...';
+
+  try {
+    const dataUrl = await comprimirImagenEvidencia(archivo);
+    const nombreSeguro = archivo.name || `${claveSlot}_${Date.now()}.jpg`;
+    const payloadEv = {
+      foto: dataUrl,
+      nombre: nombreSeguro,
+      capturada_en: new Date().toISOString()
+    };
+
+    evidenciasAdjuntasJE.set(claveSlot, payloadEv);
+    if (typeof idbGuardarEvidenciaFoto === 'function') {
+      await idbGuardarEvidenciaFoto(claveSlot, payloadEv);
+    }
+
+    pintarVistaPreviaEvidenciaSlot(claveSlot, dataUrl, nombreSeguro);
   } catch (err) {
     console.error('Error procesando foto de evidencia:', err);
     if (estadoEl) {
@@ -111,8 +150,11 @@ async function procesarFotoEvidenciaInput(e, claveSlot) {
   }
 }
 
-function limpiarFotoEvidencia(claveSlot) {
+async function limpiarFotoEvidencia(claveSlot) {
   evidenciasAdjuntasJE.delete(claveSlot);
+  if (typeof idbEliminarEvidenciaFoto === 'function') {
+    await idbEliminarEvidenciaFoto(claveSlot);
+  }
 
   const mapaInputs = {
     apertura_pl: 'pl-ap-foto',
@@ -125,19 +167,7 @@ function limpiarFotoEvidencia(claveSlot) {
   const inputEl = document.getElementById(mapaInputs[claveSlot]);
   if (inputEl) inputEl.value = '';
 
-  const imgPrev = document.getElementById(`preview-foto-${claveSlot}`);
-  const btnLimpiar = document.getElementById(`btn-limpiar-foto-${claveSlot}`);
-  const estadoEl = document.getElementById(`estado-foto-${claveSlot}`);
-
-  if (imgPrev) {
-    imgPrev.src = '';
-    imgPrev.classList.add('oculto');
-  }
-  if (btnLimpiar) btnLimpiar.classList.add('oculto');
-  if (estadoEl) {
-    estadoEl.textContent = 'Sin foto adjunta';
-    estadoEl.style.color = '#6b7280';
-  }
+  pintarVistaPreviaEvidenciaSlot(claveSlot, '', '');
 }
 
 function obtenerEvidenciaAdjunta(claveSlot) {
@@ -177,7 +207,10 @@ function renderizarCeldaEvidenciaJE(coleccion, idRegistro, tituloBase, metaBase)
   const safeTitulo = encodeURIComponent(tituloBase);
   const safeMeta = encodeURIComponent(metaBase);
   const safeNombre = encodeURIComponent(item.evidencia_nombre || `evidencia_${idRegistro}.jpg`);
-  return `<button type="button" class="btn btn-sm btn-editar" onclick="verEvidenciaPorId('${coleccion === cacheJornadaCasillas ? 'casilla' : (coleccion === cacheJornadaIncidencias ? 'incidencia' : 'acta')}', '${idRegistro}', '${safeTitulo}', '${safeMeta}', '${safeNombre}')">📷 Ver Foto</button>`;
+  const tipoCol = coleccion === cacheJornadaCasillas
+    ? 'casilla'
+    : (coleccion === cacheJornadaIncidencias ? 'incidencia' : 'acta');
+  return `<button type="button" class="btn btn-sm btn-editar" onclick="verEvidenciaPorId('${tipoCol}', '${idRegistro}', '${safeTitulo}', '${safeMeta}', '${safeNombre}')">📷 Ver Foto</button>`;
 }
 
 function verEvidenciaPorId(tipoColeccion, idRegistro, safeTitulo, safeMeta, safeNombre) {
@@ -297,7 +330,7 @@ async function guardarIncidenciaDesdeOperador(e) {
     }
 
     document.getElementById('form-pl-incidencia').reset();
-    limpiarFotoEvidencia('incidencia_pl');
+    await limpiarFotoEvidencia('incidencia_pl');
     mostrarEstadoJornada('pl-inc-estado', `✓ Incidencia guardada en Sección ${seccion} · Casilla ${casillaTipo}.`, 'ok');
     await cargarJornadaElectoral();
   } catch (err) {
@@ -309,13 +342,13 @@ async function guardarIncidenciaDesdeOperador(e) {
         body: payload
       });
       document.getElementById('form-pl-incidencia').reset();
-      limpiarFotoEvidencia('incidencia_pl');
+      await limpiarFotoEvidencia('incidencia_pl');
       cacheJornadaIncidencias = aplicarColaOfflineIncidencias(leerCacheLocalDatos(CLAVE_CACHE_JE_INCIDENCIAS));
       actualizarKPIsJornada();
       renderizarIncidenciasJornada();
       mostrarEstadoJornada(
         'pl-inc-estado',
-        `📡 Sin internet: incidencia y evidencia guardadas en el dispositivo para sincronizar.`,
+        `📡 Sin internet: incidencia y evidencia guardadas en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
@@ -385,7 +418,7 @@ async function guardarCierreYActaOperador(e) {
       return;
     }
 
-    limpiarFotoEvidencia('acta_pl');
+    await limpiarFotoEvidencia('acta_pl');
     if (typeof guardarCasillaActivaOperador === 'function') {
       guardarCasillaActivaOperador({
         ...(casillaActiva || {}),
@@ -419,7 +452,7 @@ async function guardarCierreYActaOperador(e) {
         body: payloadCasilla
       });
 
-      limpiarFotoEvidencia('acta_pl');
+      await limpiarFotoEvidencia('acta_pl');
       if (typeof guardarCasillaActivaOperador === 'function') {
         guardarCasillaActivaOperador({
           ...(casillaActiva || {}),
@@ -440,7 +473,7 @@ async function guardarCierreYActaOperador(e) {
 
       mostrarEstadoJornada(
         'pl-cie-estado',
-        `📡 Sin internet: cierre, acta y foto guardados en el dispositivo para sincronizar.`,
+        `📡 Sin internet: cierre, acta y foto guardados en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
@@ -512,6 +545,8 @@ function configurarFormulariosJornada() {
 
   const formAct = document.getElementById('form-je-acta');
   if (formAct) formAct.addEventListener('submit', guardarActaJornada);
+
+  restaurarEvidenciasDesdeIndexedDB();
 }
 
 function aplicarColaOfflineCasillas(listaServidor) {
@@ -720,7 +755,7 @@ async function guardarCasillaJornada(e) {
     }
 
     document.getElementById('form-je-casilla').reset();
-    limpiarFotoEvidencia('casilla_je');
+    await limpiarFotoEvidencia('casilla_je');
     mostrarEstadoJornada('je-estado-casilla', `✓ Casilla ${payload.seccion} (${payload.tipo}) guardada.`, 'ok');
     await cargarJornadaElectoral();
   } catch (err) {
@@ -732,13 +767,13 @@ async function guardarCasillaJornada(e) {
         body: payload
       });
       document.getElementById('form-je-casilla').reset();
-      limpiarFotoEvidencia('casilla_je');
+      await limpiarFotoEvidencia('casilla_je');
       cacheJornadaCasillas = aplicarColaOfflineCasillas(leerCacheLocalDatos(CLAVE_CACHE_JE_CASILLAS));
       actualizarKPIsJornada();
       renderizarCasillasJornada();
       mostrarEstadoJornada(
         'je-estado-casilla',
-        `📡 Sin internet: casilla ${payload.seccion} (${payload.tipo}) guardada localmente para sincronizar.`,
+        `📡 Sin internet: casilla ${payload.seccion} (${payload.tipo}) guardada en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
@@ -903,7 +938,7 @@ async function guardarIncidenciaJornada(e) {
     }
 
     document.getElementById('form-je-incidencia').reset();
-    limpiarFotoEvidencia('incidencia_je');
+    await limpiarFotoEvidencia('incidencia_je');
     mostrarEstadoJornada('je-estado-incidencia', `✓ Incidencia registrada en Sección ${payload.seccion}.`, 'ok');
     await cargarJornadaElectoral();
   } catch (err) {
@@ -915,13 +950,13 @@ async function guardarIncidenciaJornada(e) {
         body: payload
       });
       document.getElementById('form-je-incidencia').reset();
-      limpiarFotoEvidencia('incidencia_je');
+      await limpiarFotoEvidencia('incidencia_je');
       cacheJornadaIncidencias = aplicarColaOfflineIncidencias(leerCacheLocalDatos(CLAVE_CACHE_JE_INCIDENCIAS));
       actualizarKPIsJornada();
       renderizarIncidenciasJornada();
       mostrarEstadoJornada(
         'je-estado-incidencia',
-        `📡 Sin internet: incidencia y evidencia en Sección ${payload.seccion} guardadas para sincronizar.`,
+        `📡 Sin internet: incidencia y evidencia en Sección ${payload.seccion} guardadas en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
@@ -1064,7 +1099,7 @@ async function guardarActaJornada(e) {
     }
 
     document.getElementById('form-je-acta').reset();
-    limpiarFotoEvidencia('acta_je');
+    await limpiarFotoEvidencia('acta_je');
     mostrarEstadoJornada('je-estado-acta', `✓ Acta de Sección ${payload.seccion} (${payload.casilla_tipo}) guardada.`, 'ok');
     await cargarJornadaElectoral();
   } catch (err) {
@@ -1076,13 +1111,13 @@ async function guardarActaJornada(e) {
         body: payload
       });
       document.getElementById('form-je-acta').reset();
-      limpiarFotoEvidencia('acta_je');
+      await limpiarFotoEvidencia('acta_je');
       cacheJornadaActas = aplicarColaOfflineActas(leerCacheLocalDatos(CLAVE_CACHE_JE_ACTAS));
       actualizarKPIsJornada();
       renderizarActasJornada();
       mostrarEstadoJornada(
         'je-estado-acta',
-        `📡 Sin internet: acta y foto de Sección ${payload.seccion} guardadas para sincronizar.`,
+        `📡 Sin internet: acta y foto de Sección ${payload.seccion} guardadas en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
