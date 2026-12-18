@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { GoogleGenAI, Type } = require('@google/genai');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -29,6 +30,24 @@ function obtenerClienteAI() {
     clienteAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   }
   return clienteAI;
+}
+
+let transportadorCorreo = null;
+function obtenerTransportadorCorreo() {
+  if (transportadorCorreo) return transportadorCorreo;
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
+  }
+  transportadorCorreo = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: Number(process.env.SMTP_PORT || 587) === 465,
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS
+    }
+  });
+  return transportadorCorreo;
 }
 
 // Catálogo oficial de las 60 secciones electorales de Cunduacán, Tabasco
@@ -81,6 +100,28 @@ function normalizarEvidenciaFoto(fotoRaw) {
   if (!txt) return '';
   if (txt.startsWith('data:image/')) return txt;
   return '';
+}
+
+function generarUsuarioBase(nombre, rol, seccion, zona) {
+  const limpio = quitarAcentosPreservandoEnie(String(nombre || ''))
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 18) || 'usuario';
+  const sufijo = rol === 'rc' && seccion
+    ? `_${seccion}`
+    : (rol === 'coord_zona' && zona ? `_z${zona}` : '');
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `${limpio}${sufijo}_${rand}`;
+}
+
+function generarPasswordTemporal() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let pass = 'MC';
+  for (let i = 0; i < 6; i++) {
+    pass += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return pass;
 }
 
 function normalizarListaZonas(zonasRaw, zonaFallback) {
@@ -476,15 +517,23 @@ async function inicializarBD() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS usuarios (
       id SERIAL PRIMARY KEY,
+      nombre VARCHAR(160),
+      telefono VARCHAR(30),
+      correo VARCHAR(160),
       usuario VARCHAR(100) UNIQUE NOT NULL,
       password VARCHAR(100) NOT NULL,
       rol VARCHAR(50) NOT NULL DEFAULT 'capturista',
       seccion_asignada VARCHAR(10),
       zona_asignada INTEGER,
+      tipo_representacion VARCHAR(20),
       requiere_cambio BOOLEAN DEFAULT FALSE
     );
 
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS nombre VARCHAR(160);
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telefono VARCHAR(30);
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo VARCHAR(160);
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS zona_asignada INTEGER;
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tipo_representacion VARCHAR(20);
 
     CREATE TABLE IF NOT EXISTS simpatizantes (
       id SERIAL PRIMARY KEY,
@@ -749,7 +798,7 @@ app.post('/api/login', async (req, res) => {
   try {
     const { usuario, password } = req.body;
     const result = await pool.query(
-      'SELECT id, usuario, rol, seccion_asignada, zona_asignada, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
+      'SELECT id, nombre, telefono, correo, usuario, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
       [String(usuario || '').trim(), String(password || '')]
     );
     if (result.rows.length === 0) {
@@ -779,7 +828,7 @@ app.patch('/api/usuarios/:id/password', async (req, res) => {
 app.get('/api/usuarios', async (_req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, usuario, password, rol, seccion_asignada, zona_asignada FROM usuarios ORDER BY id ASC'
+      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion FROM usuarios ORDER BY id ASC'
     );
     res.json(result.rows);
   } catch (err) {
@@ -790,18 +839,33 @@ app.get('/api/usuarios', async (_req, res) => {
 
 app.post('/api/usuarios', async (req, res) => {
   try {
-    const { usuario, password, rol, seccion_asignada, zona_asignada } = req.body;
-    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista', 'coord_zona']);
-    const rolFinal = rolesValidos.has(rol) ? rol : 'capturista';
+    const { nombre, telefono, correo, rol, seccion_asignada, zona_asignada, tipo_representacion } = req.body;
+    const nombreNorm = normalizarTexto(nombre);
+    const telefonoNorm = String(telefono || '').trim();
+    const correoNorm = normalizarCorreo(correo);
+
+    if (!nombreNorm) {
+      return res.status(400).json({ error: 'Ingresa el nombre completo del integrante.' });
+    }
+    if (!correoNorm || !correoNorm.includes('@')) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido para enviar las credenciales.' });
+    }
+
+    const rolSolicitado = rol === 'pase_lista' ? 'rc' : rol;
+    const rolesValidos = new Set(['admin', 'capturista', 'rc', 'coord_zona']);
+    const rolFinal = rolesValidos.has(rolSolicitado) ? rolSolicitado : 'capturista';
 
     let sec = null;
     let zonaNum = null;
+    let repFinal = null;
 
-    if (rolFinal === 'pase_lista') {
+    if (rolFinal === 'rc') {
       sec = normalizarSeccion(seccion_asignada);
       if (!sec || !SECCIONES_CUNDUACAN.has(sec)) {
-        return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol Pase de Lista.' });
+        return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol RC.' });
       }
+      const repNorm = normalizarTexto(tipo_representacion);
+      repFinal = repNorm === 'SUPLENTE' ? 'SUPLENTE' : 'PROPIETARIO';
     } else if (rolFinal === 'coord_zona') {
       zonaNum = Number(zona_asignada);
       if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
@@ -809,34 +873,85 @@ app.post('/api/usuarios', async (req, res) => {
       }
     }
 
+    const usuarioGenerado = generarUsuarioBase(nombreNorm, rolFinal, sec, zonaNum);
+    const passwordTemporal = generarPasswordTemporal();
+
     await pool.query(
-      'INSERT INTO usuarios (usuario, password, rol, seccion_asignada, zona_asignada, requiere_cambio) VALUES ($1, $2, $3, $4, $5, TRUE)',
-      [String(usuario || '').trim(), String(password || ''), rolFinal, sec, zonaNum]
+      `INSERT INTO usuarios
+        (nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)`,
+      [nombreNorm, telefonoNorm, correoNorm, usuarioGenerado, passwordTemporal, rolFinal, sec, zonaNum, repFinal]
     );
-    res.json({ ok: true });
+
+    let correoEnviado = false;
+    let motivoCorreo = '';
+    const transporter = obtenerTransportadorCorreo();
+
+    if (!transporter) {
+      motivoCorreo = 'SMTP no configurado';
+    } else {
+      try {
+        const detalleAsignacion = rolFinal === 'rc'
+          ? `Sección ${sec} (${repFinal})`
+          : (rolFinal === 'coord_zona' ? `Zona ${zonaNum}` : 'General');
+
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          to: correoNorm,
+          subject: 'Cunduacán 2027 · Acceso al Sistema Territorial',
+          text: [
+            `Hola ${nombreNorm},`,
+            '',
+            'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
+            `Rol: ${rolFinal.toUpperCase()}`,
+            `Asignación: ${detalleAsignacion}`,
+            `Usuario: ${usuarioGenerado}`,
+            `Contraseña temporal: ${passwordTemporal}`,
+            '',
+            'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
+          ].join('\n')
+        });
+        correoEnviado = true;
+      } catch (mailErr) {
+        console.error('Error enviando correo de credenciales:', mailErr);
+        motivoCorreo = mailErr?.message || 'error SMTP';
+      }
+    }
+
+    res.json({
+      ok: true,
+      usuario: usuarioGenerado,
+      passwordTemporal,
+      correoEnviado,
+      motivoCorreo
+    });
   } catch (err) {
     console.error(err);
-    res.status(400).json({ error: 'No se pudo crear el usuario (verifica si ya existe).' });
+    res.status(400).json({ error: 'No se pudo crear el usuario (verifica los datos).' });
   }
 });
 
 app.patch('/api/usuarios/:id/rol', async (req, res) => {
   try {
-    const { rol, seccion_asignada, zona_asignada } = req.body;
-    const rolesValidos = new Set(['admin', 'capturista', 'pase_lista', 'coord_zona']);
-    if (!rolesValidos.has(rol)) {
+    const { rol, seccion_asignada, zona_asignada, tipo_representacion } = req.body;
+    const rolFinal = rol === 'pase_lista' ? 'rc' : rol;
+    const rolesValidos = new Set(['admin', 'capturista', 'rc', 'coord_zona']);
+    if (!rolesValidos.has(rolFinal)) {
       return res.status(400).json({ error: 'Rol no válido.' });
     }
 
     let sec = null;
     let zonaNum = null;
+    let repFinal = null;
 
-    if (rol === 'pase_lista') {
+    if (rolFinal === 'rc') {
       sec = normalizarSeccion(seccion_asignada);
       if (!sec || !SECCIONES_CUNDUACAN.has(sec)) {
-        return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol Pase de Lista.' });
+        return res.status(400).json({ error: 'Selecciona una sección válida de Cunduacán para el rol RC.' });
       }
-    } else if (rol === 'coord_zona') {
+      const repNorm = normalizarTexto(tipo_representacion);
+      repFinal = repNorm === 'SUPLENTE' ? 'SUPLENTE' : 'PROPIETARIO';
+    } else if (rolFinal === 'coord_zona') {
       zonaNum = Number(zona_asignada);
       if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
         return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20) para el rol Coordinador de Zona.' });
@@ -844,8 +959,8 @@ app.patch('/api/usuarios/:id/rol', async (req, res) => {
     }
 
     const result = await pool.query(
-      "UPDATE usuarios SET rol = $1, seccion_asignada = $2, zona_asignada = $3 WHERE id = $4 AND usuario <> 'admin'",
-      [rol, sec, zonaNum, req.params.id]
+      "UPDATE usuarios SET rol = $1, seccion_asignada = $2, zona_asignada = $3, tipo_representacion = $4 WHERE id = $5 AND usuario <> 'admin'",
+      [rolFinal, sec, zonaNum, repFinal, req.params.id]
     );
 
     if (result.rowCount === 0) {
@@ -1197,7 +1312,7 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
     }
 
     const nombreNorm = normalizarTexto(nombreCrudo);
-    const secFinal = rol === 'pase_lista'
+    const secFinal = (rol === 'pase_lista' || rol === 'rc')
       ? normalizarSeccion(seccion_asignada)
       : normalizarSeccion(seccion);
 
@@ -1310,7 +1425,7 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
     const { asistio, rol, seccion_asignada, casilla_tipo } = req.body;
     const casNorm = casilla_tipo ? normalizarCasillaTipo(casilla_tipo) : null;
 
-    if (rol === 'pase_lista') {
+    if (rol === 'pase_lista' || rol === 'rc') {
       if (!asistio) {
         return res.status(403).json({ error: 'No tienes permiso para revertir una asistencia confirmada.' });
       }

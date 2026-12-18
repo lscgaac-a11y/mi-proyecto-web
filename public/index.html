@@ -438,7 +438,7 @@
            3. PASE DE LISTA, APERTURA DE CASILLA Y REGISTRO DE VOTO EXTERNO
            ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
-        <!-- PASO 1 (BLOQUEANTE PARA PASE_LISTA HASTA COMPLETAR APERTURA DE CASILLA) -->
+        <!-- PASO 1 (BLOQUEANTE PARA RC / PASE_LISTA HASTA COMPLETAR APERTURA DE CASILLA) -->
         <div id="card-apertura-casilla-pl" class="card oculto" style="border-left: 4px solid var(--morado-principal);">
           <div class="card-header-flex" style="margin-bottom:8px;">
             <div>
@@ -807,7 +807,6 @@
             </div>
           </div>
 
-          <!-- BARRA DE LOGO DEL PARTIDO Y CARTOGRAFÍA GEOJSON -->
           <div class="barra-logos-pdf no-print" style="display:flex; flex-wrap:wrap; gap:12px;">
             <div class="logo-item-box" style="flex:1; min-width:280px;">
               <img id="preview-logo-partido" class="logo-mini-preview oculto" alt="Logo Partido" />
@@ -908,7 +907,6 @@
           </div>
         </div>
 
-        <!-- REGISTRO DE INTEGRANTES EN ESTRUCTURA PRINCIPAL -->
         <div class="card">
           <div class="card-header-flex">
             <div>
@@ -925,7 +923,6 @@
           <form id="form-estructura" class="form-grid" autocomplete="off">
             <input type="hidden" id="est-id" />
 
-            <!-- 1. DATOS PERSONALES -->
             <div class="campo campo-completo">
               <strong style="color:var(--morado-oscuro); font-size:0.9rem;">1. Datos Personales (Sin acentos, igual que en INE)</strong>
             </div>
@@ -954,7 +951,6 @@
               <input type="email" id="est-correo" name="est_correo_noautofill" autocomplete="new-password" data-lpignore="true" placeholder="ejemplo@correo.com" />
             </div>
 
-            <!-- 2. DATOS DE UBICACIÓN Y ELECTORALES (CREDENCIAL INE) -->
             <div class="campo campo-completo" style="margin-top:6px;">
               <strong style="color:var(--morado-oscuro); font-size:0.9rem;">2. Datos de Ubicación y Electorales (Credencial INE)</strong>
             </div>
@@ -983,7 +979,6 @@
               <input type="text" id="est-cp" name="est_cp_noautofill" maxlength="5" pattern="[0-9]{5}" required autocomplete="new-password" data-lpignore="true" placeholder="86690" />
             </div>
 
-            <!-- 3. ROL Y VINCULACIÓN A ZONAS YA ARMADAS -->
             <div class="campo campo-completo" style="margin-top:6px;">
               <strong style="color:var(--morado-oscuro); font-size:0.9rem;">3. Rol y Asignación a Zonas Armadas</strong>
             </div>
@@ -1005,7 +1000,6 @@
               <select id="est-ruta" onchange="alCambiarRutaEstructura()"></select>
             </div>
 
-            <!-- SELECTOR MÚLTIPLE DE ZONAS PARA COORDINADOR REGIONAL -->
             <div id="grupo-est-zonas-regional" class="campo campo-completo">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                 <label>Zonas que Coordinará (Selecciona una o varias): <strong id="texto-zonas-regional-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong></label>
@@ -1029,7 +1023,6 @@
               <div id="grid-secciones-estructura" class="grid-chips-secciones"></div>
             </div>
 
-            <!-- 4. TEXTO DE DECLARACIÓN DE COMPROMISO Y AVISO DE PRIVACIDAD PARA CÉDULA PDF -->
             <div class="campo campo-completo" style="margin-top:6px;">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
                 <strong style="color:var(--morado-oscuro); font-size:0.9rem;">4. Declaración de Compromiso y Aviso de Privacidad (Formato PDF Activismo y Movilización)</strong>
@@ -1148,7 +1141,6 @@
           </div>
         </div>
 
-        <!-- MAPA INTERACTIVO LEAFLET (OPCIÓN 3) -->
         <div id="card-mapa-mi-zona" class="card no-print">
           <div class="card-header-flex" style="margin-bottom:10px;">
             <div>
@@ -1174,7 +1166,6 @@
           <div id="mapa-mi-zona" style="height:430px; width:100%; border-radius:10px; border:1.5px solid #e9d5ff; z-index:1;"></div>
         </div>
 
-        <!-- DESGLOSE JERÁRQUICO POR RUTA, SECCIÓN Y PROMOTORES (SOLO LECTURA) -->
         <div class="card">
           <div class="card-header-flex">
             <h3>Estructura y Promotores por Ruta y Sección</h3>
@@ -1228,7 +1219,6 @@
           </div>
         </div>
 
-        <!-- SUBVISTA 1: CASILLAS Y APERTURA -->
         <div id="je-panel-casillas">
           <div class="card">
             <h3>Registrar / Actualizar Casilla</h3>
@@ -1332,7 +1322,6 @@
           </div>
         </div>
 
-        <!-- SUBVISTA 2: INCIDENCIAS EN VIVO -->
         <div id="je-panel-incidencias" class="oculto">
           <div class="card">
             <h3>Reportar Incidencia de Jornada</h3>
@@ -1427,7 +1416,6 @@
           </div>
         </div>
 
-        <!-- SUBVISTA 3: CÓMPUTO DE ACTAS -->
         <div id="je-panel-actas" class="oculto">
           <div class="card">
             <h3>Capturar Resultado de Acta / Sábana</h3>
@@ -1526,36 +1514,47 @@
       <section id="sec-usuarios" class="vista-seccion oculto">
         <div class="card">
           <div class="card-header-flex">
-            <h3>Crear Nuevo Usuario</h3>
+            <h3>Alta de Rol y Envío de Credenciales Temporales</h3>
           </div>
           <form id="form-usuario" class="form-grid" autocomplete="off">
             <div class="campo">
-              <label for="usu-nombre">Nombre de Usuario *</label>
-              <input type="text" id="usu-nombre" required autocomplete="off" placeholder="Ej. coord_zona1" />
+              <label for="usu-nombre">Nombre Completo *</label>
+              <input type="text" id="usu-nombre" required autocomplete="off" placeholder="Ej. JUAN PEREZ LOPEZ" />
             </div>
             <div class="campo">
-              <label for="usu-password">Contraseña Inicial *</label>
-              <input type="text" id="usu-password" required autocomplete="off" placeholder="Contraseña temporal" />
+              <label for="usu-telefono">Teléfono *</label>
+              <input type="tel" id="usu-telefono" required autocomplete="off" placeholder="10 dígitos" />
+            </div>
+            <div class="campo">
+              <label for="usu-correo">Correo Electrónico *</label>
+              <input type="email" id="usu-correo" required autocomplete="off" placeholder="correo@ejemplo.com" />
             </div>
             <div class="campo">
               <label for="usu-rol">Rol del Usuario *</label>
               <select id="usu-rol" onchange="toggleCampoSeccionUsuario()">
                 <option value="capturista">capturista (Solo captura)</option>
-                <option value="pase_lista">pase_lista (Asistencia por sección)</option>
+                <option value="rc">rc (Representante de Casilla · Pase de Lista)</option>
                 <option value="coord_zona">coord_zona (Solo lectura de su zona + mapa)</option>
                 <option value="admin">admin (Super Usuario)</option>
               </select>
             </div>
             <div id="grupo-usu-seccion" class="campo oculto">
-              <label for="usu-seccion">Sección Asignada *</label>
+              <label for="usu-seccion">Sección Electoral Asignada *</label>
               <input type="text" id="usu-seccion" list="lista-secciones-cunduacan" maxlength="4" autocomplete="off" placeholder="Ej. 0615" />
+            </div>
+            <div id="grupo-usu-representacion" class="campo oculto">
+              <label for="usu-representacion">Tipo de Representación (RC) *</label>
+              <select id="usu-representacion">
+                <option value="PROPIETARIO">PROPIETARIO</option>
+                <option value="SUPLENTE">SUPLENTE</option>
+              </select>
             </div>
             <div id="grupo-usu-zona" class="campo oculto">
               <label for="usu-zona">Zona Asignada (1 a 20) *</label>
               <select id="usu-zona"></select>
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-morado">➕ Crear Usuario</button>
+              <button type="submit" class="btn btn-morado">✉️ Crear y Enviar Credenciales</button>
             </div>
           </form>
         </div>
@@ -1571,7 +1570,8 @@
             <table>
               <thead>
                 <tr>
-                  <th>Usuario</th>
+                  <th>Nombre / Usuario</th>
+                  <th>Contacto</th>
                   <th>Contraseña</th>
                   <th>Rol</th>
                   <th>Sección / Zona</th>

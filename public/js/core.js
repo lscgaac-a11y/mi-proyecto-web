@@ -524,7 +524,7 @@ function esCapturista() {
 }
 
 function esPaseLista() {
-  return usuarioActual && usuarioActual.rol === 'pase_lista';
+  return usuarioActual && (usuarioActual.rol === 'pase_lista' || usuarioActual.rol === 'rc');
 }
 
 function esCoordZona() {
@@ -1286,7 +1286,8 @@ function iniciarSesionUI() {
   } else if (esCapturista()) {
     document.getElementById('sidebar-rol-usuario').textContent = 'CAPTURISTA · SOLO CAPTURA';
   } else if (esPaseLista()) {
-    document.getElementById('sidebar-rol-usuario').textContent = `Pase de Lista · Sec. ${usuarioActual.seccion_asignada || 'Sin asignar'}`;
+    const repTxt = usuarioActual.tipo_representacion ? ` (${usuarioActual.tipo_representacion})` : '';
+    document.getElementById('sidebar-rol-usuario').textContent = `RC${repTxt} · Sec. ${usuarioActual.seccion_asignada || 'Sin asignar'}`;
   } else if (esCoordZona()) {
     document.getElementById('sidebar-rol-usuario').textContent = `Coord. de Zona · Zona ${usuarioActual.zona_asignada || 'Sin asignar'}`;
   } else {
@@ -1358,7 +1359,8 @@ function iniciarSesionUI() {
     if (inputExtSec) inputExtSec.required = false;
 
     cargarSimpatizantes();
-    navegarA('sec-pase-lista', `Pase de Lista · Sección ${usuarioActual.seccion_asignada || ''}`);
+    const repTxt = usuarioActual.tipo_representacion ? ` (${usuarioActual.tipo_representacion})` : '';
+    navegarA('sec-pase-lista', `RC${repTxt} · Sección ${usuarioActual.seccion_asignada || ''}`);
   } else if (esCoordZona()) {
     document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
       if (btn.dataset.vista !== 'sec-mi-zona') btn.classList.add('oculto');
