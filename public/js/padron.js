@@ -4,6 +4,7 @@
 const CLAVE_CASILLA_OPERADOR_PREFIX = 'territorial_casilla_operador_v1_';
 let rangoApellidoPaseLista = 'ALL';
 let letraApellidoPaseLista = '';
+let _aperturaFormEnlazado = false;
 
 function obtenerClaveCasillaOperador() {
   const userKey = String(usuarioActual?.usuario || usuarioActual?.id || 'default').trim().toLowerCase();
@@ -36,6 +37,23 @@ function limpiarCasillaActivaOperador() {
   try {
     localStorage.removeItem(obtenerClaveCasillaOperador());
   } catch (_) {}
+}
+
+function mostrarEstadoAperturaPL(mensaje, tipo = 'info') {
+  const caja = document.getElementById('pl-ap-estado');
+  if (!caja) return;
+  const estilos = {
+    info: { texto: '#6a1b9a', borde: '#8e24aa', fondo: '#f3e5f5' },
+    ok: { texto: '#15803d', borde: '#15803d', fondo: '#dcfce7' },
+    alerta: { texto: '#b45309', borde: '#b45309', fondo: '#fef3c7' },
+    error: { texto: '#b91c1c', borde: '#b91c1c', fondo: '#fee2e2' }
+  };
+  const st = estilos[tipo] || estilos.info;
+  caja.style.color = st.texto;
+  caja.style.borderLeftColor = st.borde;
+  caja.style.background = st.fondo;
+  caja.textContent = mensaje;
+  caja.classList.remove('oculto');
 }
 
 function inicializarControlesApellidoPaseLista() {
@@ -194,7 +212,7 @@ async function sincronizarAperturaCasillaConServidor() {
       );
     }
 
-    if (!encontrada) {
+    if (!encontrada && !local) {
       encontrada = casillas.find(
         c => String(c.seccion).padStart(4, '0') === secNorm &&
              (c.estado === 'INSTALADA' || c.estado === 'CERRADA')
@@ -218,7 +236,17 @@ async function sincronizarAperturaCasillaConServidor() {
   } catch (_) {}
 }
 
+function enlazarFormularioAperturaPL() {
+  if (_aperturaFormEnlazado) return;
+  const form = document.getElementById('form-pl-apertura-casilla');
+  if (!form) return;
+  _aperturaFormEnlazado = true;
+  form.addEventListener('submit', guardarAperturaCasillaOperador);
+}
+
 function refrescarFlujoOperadorCasilla() {
+  enlazarFormularioAperturaPL();
+
   const cardApertura = document.getElementById('card-apertura-casilla-pl');
   const cardBarraActiva = document.getElementById('card-barra-casilla-activa');
   const bloqueLista = document.getElementById('pl-bloque-operativo');
@@ -228,7 +256,10 @@ function refrescarFlujoOperadorCasilla() {
   if (!esPaseLista()) {
     if (cardApertura) cardApertura.classList.add('oculto');
     if (cardBarraActiva) cardBarraActiva.classList.add('oculto');
-    if (bloqueLista) bloqueLista.classList.remove('oculto');
+    if (bloqueLista) {
+      bloqueLista.classList.remove('oculto');
+      bloqueLista.style.display = '';
+    }
     if (bloqueInc) bloqueInc.classList.add('oculto');
     if (bloqueCierre) bloqueCierre.classList.add('oculto');
     return;
@@ -240,9 +271,15 @@ function refrescarFlujoOperadorCasilla() {
 
   const casillaActiva = leerCasillaActivaOperador();
   if (!casillaActiva) {
-    if (cardApertura) cardApertura.classList.remove('oculto');
+    if (cardApertura) {
+      cardApertura.classList.remove('oculto');
+      cardApertura.style.display = '';
+    }
     if (cardBarraActiva) cardBarraActiva.classList.add('oculto');
-    if (bloqueLista) bloqueLista.classList.add('oculto');
+    if (bloqueLista) {
+      bloqueLista.classList.add('oculto');
+      bloqueLista.style.display = 'none';
+    }
     if (bloqueInc) bloqueInc.classList.add('oculto');
     if (bloqueCierre) bloqueCierre.classList.add('oculto');
 
@@ -257,8 +294,14 @@ function refrescarFlujoOperadorCasilla() {
     return;
   }
 
-  if (cardApertura) cardApertura.classList.add('oculto');
-  if (cardBarraActiva) cardBarraActiva.classList.remove('oculto');
+  if (cardApertura) {
+    cardApertura.classList.add('oculto');
+    cardApertura.style.display = 'none';
+  }
+  if (cardBarraActiva) {
+    cardBarraActiva.classList.remove('oculto');
+    cardBarraActiva.style.display = '';
+  }
 
   const badgeEl = document.getElementById('pl-casilla-activa-badge');
   const detEl = document.getElementById('pl-casilla-activa-detalle');
@@ -277,6 +320,7 @@ function refrescarFlujoOperadorCasilla() {
     cambiarSubtabOperadorCasilla('lista');
   } else if (bloqueLista) {
     bloqueLista.classList.remove('oculto');
+    bloqueLista.style.display = '';
   }
 }
 
@@ -291,7 +335,7 @@ async function guardarAperturaCasillaOperador(e) {
   const ubicacion = String(document.getElementById('pl-ap-ubicacion')?.value || '').trim().toUpperCase();
 
   if (!seccion || seccion === '0000' || !ubicacion) {
-    alert('Completa la ubicación de la casilla para abrirla.');
+    mostrarEstadoAperturaPL('Completa la ubicación de la casilla para abrirla.', 'alerta');
     return;
   }
 
@@ -319,11 +363,11 @@ async function guardarAperturaCasillaOperador(e) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      alert(data.error || 'No se pudo registrar la apertura de la casilla.');
+      mostrarEstadoAperturaPL(data.error || 'No se pudo registrar la apertura de la casilla.', 'error');
       return;
     }
 
-    if (typeof limpiarFotoEvidencia === 'function') limpiarFotoEvidencia('apertura_pl');
+    if (typeof limpiarFotoEvidencia === 'function') await limpiarFotoEvidencia('apertura_pl');
     guardarCasillaActivaOperador({
       id: data.registro?.id || null,
       seccion,
@@ -346,7 +390,7 @@ async function guardarAperturaCasillaOperador(e) {
         method: 'POST',
         body: payload
       });
-      if (typeof limpiarFotoEvidencia === 'function') limpiarFotoEvidencia('apertura_pl');
+      if (typeof limpiarFotoEvidencia === 'function') await limpiarFotoEvidencia('apertura_pl');
       guardarCasillaActivaOperador({
         id: null,
         seccion,
@@ -361,7 +405,7 @@ async function guardarAperturaCasillaOperador(e) {
       refrescarFlujoOperadorCasilla();
       renderizarPaseLista();
     } else {
-      alert('Error de conexión al registrar la apertura de casilla.');
+      mostrarEstadoAperturaPL('Error de conexión al registrar la apertura de casilla.', 'error');
     }
   }
 }
