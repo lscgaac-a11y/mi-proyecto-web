@@ -1218,10 +1218,13 @@
         </div>
 
         <div class="card" style="margin-bottom:16px;">
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" id="je-tab-btn-casillas" class="btn btn-morado" onclick="cambiarTabJornada('casillas')">🏛️ Casillas y Apertura</button>
-            <button type="button" id="je-tab-btn-incidencias" class="btn btn-gris" onclick="cambiarTabJornada('incidencias')">🚨 Incidencias en Vivo</button>
-            <button type="button" id="je-tab-btn-actas" class="btn btn-gris" onclick="cambiarTabJornada('actas')">📊 Cómputo de Actas</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" id="je-tab-btn-casillas" class="btn btn-morado" onclick="cambiarTabJornada('casillas')">🏛️ Casillas y Apertura</button>
+              <button type="button" id="je-tab-btn-incidencias" class="btn btn-gris" onclick="cambiarTabJornada('incidencias')">🚨 Incidencias en Vivo</button>
+              <button type="button" id="je-tab-btn-actas" class="btn btn-gris" onclick="cambiarTabJornada('actas')">📊 Cómputo de Actas</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-verde no-print" onclick="exportarPDFImpugnacionJornada()">📄 PDF Impugnación (Actas, Incidencias y Evidencias)</button>
           </div>
         </div>
 
