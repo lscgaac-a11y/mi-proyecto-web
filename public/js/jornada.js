@@ -1,5 +1,5 @@
 // ==========================================
-// 6. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS, CÓMPUTO Y EVIDENCIAS EN INDEXEDDB)
+// 6. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS, CÓMPUTO, EVIDENCIAS EN INDEXEDDB Y PDF IMPUGNACIÓN)
 // ==========================================
 const CLAVE_CACHE_JE_CASILLAS = 'territorial_cache_je_casillas_v1';
 const CLAVE_CACHE_JE_INCIDENCIAS = 'territorial_cache_je_incidencias_v1';
@@ -232,6 +232,247 @@ function verEvidenciaPorId(tipoColeccion, idRegistro, safeTitulo, safeMeta, safe
     decodeURIComponent(safeNombre || 'evidencia_jornada.jpg')
   );
 }
+
+// --- REPORTE PDF CONSOLIDADO PARA IMPUGNACIÓN ---
+async function exportarPDFImpugnacionJornada() {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    alert('La librería PDF aún está cargando. Intenta de nuevo en un segundo.');
+    return;
+  }
+
+  try {
+    const logos = typeof obtenerLogosPDF === 'function'
+      ? await obtenerLogosPDF().catch(() => ({ partido: null }))
+      : { partido: null };
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
+    const anchoPagina = doc.internal.pageSize.getWidth();
+    const altoPagina = doc.internal.pageSize.getHeight();
+    const fechaHora = new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+
+    const totalCas = cacheJornadaCasillas.length;
+    const instaladas = cacheJornadaCasillas.filter(c => c.estado === 'INSTALADA' || c.estado === 'CERRADA').length;
+    const cerradas = cacheJornadaCasillas.filter(c => c.estado === 'CERRADA').length;
+    const incAbiertas = cacheJornadaIncidencias.filter(i => i.estado !== 'RESUELTA').length;
+    const totalProtestas = cacheJornadaIncidencias.filter(i => Boolean(i.escrito_protesta)).length;
+
+    let sumaPropios = 0;
+    let sumaConfirmados = 0;
+    let sumaTotalVotos = 0;
+
+    const filasActas = cacheJornadaActas.map(a => {
+      const secNorm = normalizarSeccionJE(a.seccion);
+      const casTipo = String(a.casilla_tipo || 'B1').trim().toUpperCase();
+      const propios = Number(a.votos_propios) || 0;
+      const oponentes = Number(a.votos_oponentes) || 0;
+      const nulos = Number(a.votos_nulos) || 0;
+      const total = propios + oponentes + nulos;
+      const confirmados = obtenerConfirmadosPaseListaPorSeccion(secNorm, casTipo);
+      const dif = propios - confirmados;
+
+      sumaPropios += propios;
+      sumaConfirmados += confirmados;
+      sumaTotalVotos += total;
+
+      return [
+        secNorm,
+        casTipo,
+        a.eleccion || 'MUNICIPAL',
+        a.folio_acta || '-',
+        String(propios),
+        String(confirmados),
+        dif > 0 ? `+${dif}` : String(dif),
+        String(oponentes),
+        String(nulos),
+        String(total),
+        a.validada ? 'VALIDADA' : 'PENDIENTE',
+        a.evidencia_foto ? (a.evidencia_nombre || 'ADJUNTADA') : 'SIN FOTO'
+      ];
+    });
+
+    const filasIncidencias = cacheJornadaIncidencias.map(i => [
+      normalizarSeccionJE(i.seccion),
+      String(i.casilla_tipo || 'B1').toUpperCase(),
+      i.gravedad || 'MEDIA',
+      i.estado || 'ABIERTA',
+      i.tipo || '-',
+      i.escrito_protesta ? 'SÍ' : 'NO',
+      i.evidencia_foto ? (i.evidencia_nombre || 'ADJUNTADA') : 'SIN FOTO',
+      String(i.descripcion || '').slice(0, 120)
+    ]);
+
+    const evidenciasIndice = [];
+    cacheJornadaCasillas.forEach(c => {
+      if (c.evidencia_foto) {
+        evidenciasIndice.push([
+          'APERTURA / CASILLA',
+          normalizarSeccionJE(c.seccion),
+          String(c.tipo || 'B1').toUpperCase(),
+          c.estado || '-',
+          c.evidencia_nombre || `casilla_${c.id}.jpg`
+        ]);
+      }
+    });
+    cacheJornadaIncidencias.forEach(i => {
+      if (i.evidencia_foto) {
+        evidenciasIndice.push([
+          'INCIDENCIA',
+          normalizarSeccionJE(i.seccion),
+          String(i.casilla_tipo || 'B1').toUpperCase(),
+          i.escrito_protesta ? 'CON PROTESTA' : (i.estado || '-'),
+          i.evidencia_nombre || `incidencia_${i.id}.jpg`
+        ]);
+      }
+    });
+    cacheJornadaActas.forEach(a => {
+      if (a.evidencia_foto) {
+        evidenciasIndice.push([
+          'ACTA / SÁBANA',
+          normalizarSeccionJE(a.seccion),
+          String(a.casilla_tipo || 'B1').toUpperCase(),
+          a.validada ? 'VALIDADA' : 'CAPTURADA',
+          a.evidencia_nombre || `acta_${a.id}.jpg`
+        ]);
+      }
+    });
+
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, anchoPagina, 24, 'F');
+    doc.setFillColor(59, 7, 100);
+    doc.rect(0, 22.5, anchoPagina, 1.5, 'F');
+
+    if (logos && logos.partido && logos.partido.dataUrl && typeof calcularDimensionesLogo === 'function') {
+      try {
+        const dimPar = calcularDimensionesLogo(logos.partido, 36, 16);
+        if (dimPar) {
+          doc.addImage(logos.partido.dataUrl, 'PNG', 14, (22.5 - dimPar.alto) / 2, dimPar.ancho, dimPar.alto);
+        }
+      } catch (_) {}
+    }
+
+    doc.setTextColor(59, 7, 100);
+    doc.setFontSize(13);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Cunduacán 2027 · Reporte Consolidado de Jornada Electoral (Impugnación)', anchoPagina / 2, 10, { align: 'center' });
+
+    doc.setTextColor(88, 28, 135);
+    doc.setFontSize(8.3);
+    doc.setFont('helvetica', 'normal');
+    const difGlobal = sumaPropios - sumaConfirmados;
+    const textoDifGlobal = difGlobal > 0 ? `+${difGlobal}` : String(difGlobal);
+    doc.text(
+      `Casillas: ${instaladas}/${totalCas} inst. (${cerradas} cerradas) · Actas: ${filasActas.length} · Propios: ${sumaPropios} vs Lista: ${sumaConfirmados} (Δ ${textoDifGlobal}) · Incidencias: ${filasIncidencias.length} (${incAbiertas} abiertas, ${totalProtestas} protestas) · ${fechaHora}`,
+      anchoPagina / 2,
+      16.5,
+      { align: 'center' }
+    );
+
+    const hayAutoTable = typeof doc.autoTable === 'function';
+    let cursorY = 28;
+
+    if (!hayAutoTable) {
+      doc.setFontSize(9);
+      doc.text('AutoTable no disponible; se generó resumen básico.', 12, cursorY);
+    } else {
+      doc.setTextColor(59, 7, 100);
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      doc.text('1. Concentrado de Actas y Comparativa con Pase de Lista', 12, cursorY);
+      cursorY += 2;
+
+      doc.autoTable({
+        head: [['Sección', 'Casilla', 'Elección', 'Folio', 'Propios', 'Lista', 'Δ', 'Oponentes', 'Nulos', 'Total', 'Estado', 'Evidencia']],
+        body: filasActas.length > 0 ? filasActas : [['-', '-', '-', '-', '0', '0', '0', '0', '0', '0', 'SIN ACTAS', '-']],
+        startY: cursorY,
+        theme: 'grid',
+        styles: { fontSize: 7.1, cellPadding: 1.8, textColor: [31, 41, 55] },
+        headStyles: { fillColor: [107, 33, 168], textColor: [255, 255, 255], fontStyle: 'bold' },
+        margin: { left: 12, right: 12, bottom: 14 }
+      });
+
+      cursorY = (doc.lastAutoTable && typeof doc.lastAutoTable.finalY === 'number'
+        ? doc.lastAutoTable.finalY
+        : cursorY + 20) + 8;
+      if (cursorY > altoPagina - 45) {
+        doc.addPage();
+        cursorY = 18;
+      }
+
+      doc.setTextColor(153, 27, 27);
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      doc.text('2. Bitácora de Incidencias y Escritos de Protesta', 12, cursorY);
+      cursorY += 2;
+
+      doc.autoTable({
+        head: [['Sección', 'Casilla', 'Gravedad', 'Estado', 'Tipo', 'Protesta', 'Evidencia', 'Descripción']],
+        body: filasIncidencias.length > 0 ? filasIncidencias : [['-', '-', '-', '-', 'SIN INCIDENCIAS', '-', '-', '-']],
+        startY: cursorY,
+        theme: 'grid',
+        styles: { fontSize: 7.1, cellPadding: 1.8, textColor: [31, 41, 55] },
+        headStyles: { fillColor: [185, 28, 28], textColor: [255, 255, 255], fontStyle: 'bold' },
+        margin: { left: 12, right: 12, bottom: 14 }
+      });
+
+      cursorY = (doc.lastAutoTable && typeof doc.lastAutoTable.finalY === 'number'
+        ? doc.lastAutoTable.finalY
+        : cursorY + 20) + 8;
+      if (cursorY > altoPagina - 45) {
+        doc.addPage();
+        cursorY = 18;
+      }
+
+      doc.setTextColor(59, 7, 100);
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`3. Índice de Evidencias Fotográficas Respaldadas (${evidenciasIndice.length})`, 12, cursorY);
+      cursorY += 2;
+
+      doc.autoTable({
+        head: [['Origen', 'Sección', 'Casilla', 'Estatus', 'Archivo de Evidencia']],
+        body: evidenciasIndice.length > 0 ? evidenciasIndice : [['-', '-', '-', 'SIN EVIDENCIAS', '-']],
+        startY: cursorY,
+        theme: 'grid',
+        styles: { fontSize: 7.1, cellPadding: 1.8, textColor: [31, 41, 55] },
+        headStyles: { fillColor: [21, 128, 61], textColor: [255, 255, 255], fontStyle: 'bold' },
+        margin: { left: 12, right: 12, bottom: 14 },
+        didDrawPage: (data) => {
+          const totalPaginas = doc.internal.getNumberOfPages();
+          doc.setFontSize(8);
+          doc.setTextColor(107, 114, 128);
+          doc.text(
+            `Defensa Jurídica / Impugnación · Total Votos Actas: ${sumaTotalVotos} · Página ${data.pageNumber} de ${totalPaginas}`,
+            anchoPagina - 12,
+            altoPagina - 6,
+            { align: 'right' }
+          );
+        }
+      });
+    }
+
+    const fechaArchivo = new Date().toISOString().slice(0, 10);
+    const nombreArchivo = `Reporte_Impugnacion_Jornada_Cunduacan_${fechaArchivo}.pdf`;
+
+    try {
+      doc.save(nombreArchivo);
+    } catch (_) {
+      const blob = doc.output('blob');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombreArchivo;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+  } catch (err) {
+    console.error('Error generando PDF de impugnación:', err);
+    alert(`No se pudo generar el PDF: ${err && err.message ? err.message : 'Error inesperado'}.`);
+  }
+}
+window.exportarPDFImpugnacionJornada = exportarPDFImpugnacionJornada;
 
 // --- SUBPESTAÑAS DEL OPERADOR EN CASILLA ---
 function cambiarSubtabOperadorCasilla(subtab) {
