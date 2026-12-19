@@ -54,12 +54,150 @@ function obtenerTransportadorCorreo() {
   return transportadorCorreo;
 }
 
-async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, texto }) {
+function escaparHTML(texto) {
+  return String(texto || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function obtenerUrlSistema(req) {
+  const desdeEnv = String(process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || '').trim();
+  if (desdeEnv) return desdeEnv.replace(/\/+$/, '');
+  if (req) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const host = req.get('host');
+    if (host) return `${proto}://${host}`;
+  }
+  return '';
+}
+
+function construirPlantillaCorreoCredenciales({
+  nombre,
+  rol,
+  detalleAsignacion,
+  usuario,
+  passwordTemporal,
+  urlSistema
+}) {
+  const rolMayus = String(rol || '').toUpperCase();
+  const urlLimpia = String(urlSistema || '').trim();
+
+  const texto = [
+    `Hola ${nombre},`,
+    '',
+    'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
+    `Rol: ${rolMayus}`,
+    `Asignación: ${detalleAsignacion}`,
+    `Usuario: ${usuario}`,
+    `Contraseña temporal: ${passwordTemporal}`,
+    urlLimpia ? `Acceso al sistema: ${urlLimpia}` : '',
+    '',
+    'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
+  ].filter(Boolean).join('\n');
+
+  const bloqueBotonHtml = urlLimpia
+    ? `
+      <div style="text-align:center; margin:24px 0 12px 0;">
+        <a href="${escaparHTML(urlLimpia)}" target="_blank" rel="noopener noreferrer"
+           style="display:inline-block; background:#6b21a8; color:#ffffff; text-decoration:none; font-weight:700; font-size:15px; padding:12px 26px; border-radius:8px;">
+          Ingresar al Sistema
+        </a>
+      </div>
+      <p style="margin:0 0 18px 0; text-align:center; font-size:12px; color:#6b7280; word-break:break-all;">
+        Si el botón no abre, copia y pega este enlace en tu navegador:<br />
+        <a href="${escaparHTML(urlLimpia)}" style="color:#6b21a8;">${escaparHTML(urlLimpia)}</a>
+      </p>`
+    : '';
+
+  const html = `
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="UTF-8" /></head>
+<body style="margin:0; padding:0; background:#f5f3ff; font-family:Arial, Helvetica, sans-serif; color:#1f2937;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f5f3ff; padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e9d5ff;">
+          <tr>
+            <td style="background:#3b0764; padding:20px 24px; text-align:center;">
+              <div style="font-size:11px; letter-spacing:1.4px; text-transform:uppercase; color:#e9d5ff; font-weight:700;">
+                Organización Territorial
+              </div>
+              <div style="font-size:22px; font-weight:700; color:#ffffff; margin-top:4px;">
+                Cunduacán 2027
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 12px 0; font-size:16px;">Hola, <strong>${escaparHTML(nombre)}</strong>:</p>
+              <p style="margin:0 0 18px 0; font-size:14px; line-height:1.5; color:#374151;">
+                Se ha creado tu cuenta de acceso al Sistema Territorial. Aquí tienes tus datos para ingresar:
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:14px 16px;">
+                <tr>
+                  <td style="padding:6px 0; font-size:13px; color:#6b7280; width:42%;">Rol asignado</td>
+                  <td style="padding:6px 0; font-size:14px; font-weight:700; color:#3b0764;">${escaparHTML(rolMayus)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 0; font-size:13px; color:#6b7280; border-top:1px solid #ede9fe;">Asignación</td>
+                  <td style="padding:6px 0; font-size:14px; font-weight:600; color:#1f2937; border-top:1px solid #ede9fe;">${escaparHTML(detalleAsignacion)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 0; font-size:13px; color:#6b7280; border-top:1px solid #ede9fe;">Usuario</td>
+                  <td style="padding:6px 0; font-size:15px; font-weight:700; font-family:monospace; color:#111827; border-top:1px solid #ede9fe;">${escaparHTML(usuario)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 0; font-size:13px; color:#6b7280; border-top:1px solid #ede9fe;">Contraseña temporal</td>
+                  <td style="padding:6px 0; font-size:15px; font-weight:700; font-family:monospace; color:#6b21a8; border-top:1px solid #ede9fe;">${escaparHTML(passwordTemporal)}</td>
+                </tr>
+              </table>
+
+              ${bloqueBotonHtml}
+
+              <div style="background:#fef3c7; border-left:4px solid #d97706; padding:10px 12px; border-radius:6px; font-size:13px; color:#92400e; line-height:1.45;">
+                <strong>Nota de seguridad:</strong> Al iniciar sesión por primera vez, el sistema te pedirá cambiar esta contraseña temporal por una personal.
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#f9fafb; padding:14px 24px; text-align:center; font-size:12px; color:#6b7280; border-top:1px solid #f3f4f6;">
+              Mensaje automático del Sistema Territorial Cunduacán 2027. No compartas tus credenciales.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  return { texto, html };
+}
+
+async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, texto, html }) {
   // Prioridad 1: API HTTPS de Brevo (puerto 443, no bloqueado por Render)
   if (process.env.BREVO_API_KEY && process.env.BREVO_SENDER_EMAIL) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
+      const payloadBrevo = {
+        sender: {
+          name: (process.env.BREVO_SENDER_NAME || 'Cunduacan 2027').trim(),
+          email: process.env.BREVO_SENDER_EMAIL.trim()
+        },
+        to: [{ email: correoDestino, name: nombreDestino || correoDestino }],
+        subject: asunto,
+        textContent: texto
+      };
+      if (html) payloadBrevo.htmlContent = html;
+
       const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: {
@@ -67,15 +205,7 @@ async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, 
           'content-type': 'application/json',
           'api-key': process.env.BREVO_API_KEY.trim()
         },
-        body: JSON.stringify({
-          sender: {
-            name: (process.env.BREVO_SENDER_NAME || 'Cunduacan 2027').trim(),
-            email: process.env.BREVO_SENDER_EMAIL.trim()
-          },
-          to: [{ email: correoDestino, name: nombreDestino || correoDestino }],
-          subject: asunto,
-          textContent: texto
-        }),
+        body: JSON.stringify(payloadBrevo),
         signal: controller.signal
       });
 
@@ -108,7 +238,8 @@ async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, 
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to: correoDestino,
       subject: asunto,
-      text: texto
+      text: texto,
+      html: html || undefined
     });
     return { enviado: true, motivo: '' };
   } catch (mailErr) {
@@ -954,21 +1085,22 @@ app.post('/api/usuarios', async (req, res) => {
       ? `Sección ${sec} (${repFinal})`
       : (rolFinal === 'coord_zona' ? `Zona ${zonaNum}` : 'General');
 
+    const urlSistema = obtenerUrlSistema(req);
+    const { texto, html } = construirPlantillaCorreoCredenciales({
+      nombre: nombreNorm,
+      rol: rolFinal,
+      detalleAsignacion,
+      usuario: usuarioGenerado,
+      passwordTemporal,
+      urlSistema
+    });
+
     const resultadoCorreo = await enviarCorreoCredenciales({
       correoDestino: correoNorm,
       nombreDestino: nombreNorm,
       asunto: 'Cunduacán 2027 · Acceso al Sistema Territorial',
-      texto: [
-        `Hola ${nombreNorm},`,
-        '',
-        'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
-        `Rol: ${rolFinal.toUpperCase()}`,
-        `Asignación: ${detalleAsignacion}`,
-        `Usuario: ${usuarioGenerado}`,
-        `Contraseña temporal: ${passwordTemporal}`,
-        '',
-        'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
-      ].join('\n')
+      texto,
+      html
     });
 
     res.json({
