@@ -635,6 +635,8 @@ async function guardarCierreYActaOperador(e) {
     hora_cierre: horaCierre,
     ubicacion: casillaActiva?.ubicacion || '',
     lista_nominal: casillaActiva?.lista_nominal || 0,
+    folio_boletas_apertura: casillaActiva?.folio_boletas_apertura || '',
+    actas_entregadas: casillaActiva?.actas_entregadas ?? '',
     rc_nombre: casillaActiva?.rc_nombre || '',
     rg_nombre: casillaActiva?.rg_nombre || '',
     hora_instalacion: casillaActiva?.hora_instalacion || ''
@@ -775,8 +777,9 @@ function configurarFormulariosJornada() {
   if (eventosJornadaConfigurados) return;
   eventosJornadaConfigurados = true;
 
-  const formApPl = document.getElementById('form-pl-apertura-casilla');
-  if (formApPl) formApPl.addEventListener('submit', guardarAperturaCasillaOperador);
+  if (typeof enlazarFormularioAperturaPL === 'function') {
+    enlazarFormularioAperturaPL();
+  }
 
   const formCas = document.getElementById('form-je-casilla');
   if (formCas) formCas.addEventListener('submit', guardarCasillaJornada);
@@ -967,12 +970,15 @@ async function guardarCasillaJornada(e) {
   }
 
   const evObj = obtenerEvidenciaAdjunta('casilla_je');
+  const rawActas = String(document.getElementById('je-cas-actas')?.value ?? '').trim();
 
   const payload = {
     seccion,
     tipo: document.getElementById('je-cas-tipo')?.value || 'B1',
     estado: document.getElementById('je-cas-estado')?.value || 'PENDIENTE',
     lista_nominal: Number(document.getElementById('je-cas-lista')?.value) || 0,
+    folio_boletas_apertura: String(document.getElementById('je-cas-folio-boletas')?.value || '').trim().toUpperCase(),
+    actas_entregadas: rawActas === '' ? '' : Math.max(0, Number(rawActas) || 0),
     rc_nombre: String(document.getElementById('je-cas-rc')?.value || '').trim().toUpperCase(),
     rg_nombre: String(document.getElementById('je-cas-rg')?.value || '').trim().toUpperCase(),
     hora_instalacion: String(document.getElementById('je-cas-hora-inst')?.value || '').trim(),
@@ -1079,6 +1085,54 @@ async function cambiarEstadoCasillaRapido(id, nuevoEstado) {
   }
 }
 
+async function eliminarCasillaJornada(id) {
+  if (typeof esSuperUsuario === 'function' && !esSuperUsuario()) {
+    alert('Solo el super usuario (admin) puede eliminar casillas registradas o instaladas.');
+    return;
+  }
+
+  const item = cacheJornadaCasillas.find(c => String(c.id) === String(id));
+  const etiqueta = item
+    ? `Sección ${item.seccion} · Casilla ${item.tipo || 'B1'} (${item.estado || 'PENDIENTE'})`
+    : `ID ${id}`;
+
+  if (!confirm(`¿Eliminar definitivamente la casilla ${etiqueta}?\n\nEsta acción quitará el registro de instalación de la base de datos.`)) {
+    return;
+  }
+
+  if (String(id).startsWith('offline_')) {
+    cacheJornadaCasillas = cacheJornadaCasillas.filter(c => String(c.id) !== String(id));
+    actualizarKPIsJornada();
+    renderizarCasillasJornada();
+    mostrarEstadoJornada('je-estado-casilla', `✓ Casilla local ${etiqueta} descartada.`, 'ok');
+    return;
+  }
+
+  try {
+    const rolActual = String(usuarioActual?.rol || 'admin').trim().toLowerCase();
+    const res = await fetch(`/api/jornada/casillas/${encodeURIComponent(id)}?rol=${encodeURIComponent(rolActual)}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Rol': rolActual
+      },
+      body: JSON.stringify({ rol: rolActual })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      mostrarEstadoJornada('je-estado-casilla', data.error || 'No se pudo eliminar la casilla.', 'error');
+      return;
+    }
+
+    mostrarEstadoJornada('je-estado-casilla', `✓ Casilla ${etiqueta} eliminada correctamente.`, 'ok');
+    await cargarJornadaElectoral();
+  } catch (err) {
+    console.error('Error eliminando casilla:', err);
+    mostrarEstadoJornada('je-estado-casilla', 'Error de conexión al eliminar la casilla.', 'error');
+  }
+}
+
 function renderizarCasillasJornada() {
   const tbody = document.getElementById('je-tabla-casillas-body');
   if (!tbody) return;
@@ -1096,9 +1150,11 @@ function renderizarCasillasJornada() {
   if (cntEl) cntEl.textContent = filtradas.length;
 
   if (filtradas.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:#6b7280; padding:14px;">No hay casillas registradas con este filtro.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:#6b7280; padding:14px;">No hay casillas registradas con este filtro.</td></tr>';
     return;
   }
+
+  const puedeEliminar = typeof esSuperUsuario === 'function' && esSuperUsuario();
 
   tbody.innerHTML = filtradas.map(c => {
     const badgeEst = c.estado === 'CERRADA'
@@ -1114,6 +1170,20 @@ function renderizarCasillasJornada() {
       `Estado: ${c.estado} · Inst: ${c.hora_instalacion || '-'} · Cierre: ${c.hora_cierre || '-'}`
     );
 
+    const btnEstado = c.estado === 'PENDIENTE'
+      ? `<button type="button" class="btn btn-sm btn-verde" onclick="cambiarEstadoCasillaRapido('${c.id}', 'INSTALADA')">✓ Instalar</button>`
+      : (c.estado === 'INSTALADA'
+          ? `<button type="button" class="btn btn-sm btn-morado" onclick="cambiarEstadoCasillaRapido('${c.id}', 'CERRADA')">🔒 Cerrar</button>`
+          : '<span style="color:#6b7280; font-size:0.8rem;">Concluida</span>');
+
+    const btnEliminar = puedeEliminar
+      ? `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarCasillaJornada('${c.id}')" title="Eliminar casilla (Solo Admin)">🗑️ Eliminar</button>`
+      : '';
+
+    const folioBoletas = c.folio_boletas_apertura ? c.folio_boletas_apertura : '-';
+    const actasEntregadas = Number(c.actas_entregadas) || 0;
+    const listaNominal = Number(c.lista_nominal) || 0;
+
     return `
       <tr>
         <td><span class="badge badge-morado">${c.seccion}</span></td>
@@ -1124,17 +1194,20 @@ function renderizarCasillasJornada() {
           Cierre: <strong>${c.hora_cierre || '-'}</strong>
         </td>
         <td style="font-size:0.82rem;">
+          Folio: <strong>${folioBoletas}</strong><br>
+          Actas: <strong>${actasEntregadas}</strong>${listaNominal > 0 ? ` <span style="color:#6b7280;">(LN: ${listaNominal})</span>` : ''}
+        </td>
+        <td style="font-size:0.82rem;">
           RC: ${c.rc_nombre || '-'}<br>
           RG: ${c.rg_nombre || '-'}
         </td>
         <td>${c.ubicacion || '-'}</td>
         <td>${celdaEv}</td>
         <td class="no-print">
-          ${c.estado === 'PENDIENTE'
-            ? `<button type="button" class="btn btn-sm btn-verde" onclick="cambiarEstadoCasillaRapido('${c.id}', 'INSTALADA')">✓ Instalar</button>`
-            : (c.estado === 'INSTALADA'
-                ? `<button type="button" class="btn btn-sm btn-morado" onclick="cambiarEstadoCasillaRapido('${c.id}', 'CERRADA')">🔒 Cerrar</button>`
-                : '<span style="color:#6b7280; font-size:0.8rem;">Concluida</span>')}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            ${btnEstado}
+            ${btnEliminar}
+          </div>
         </td>
       </tr>
     `;

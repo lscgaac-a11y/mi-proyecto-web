@@ -662,6 +662,8 @@ async function inicializarTablasJornada() {
       tipo VARCHAR(10) NOT NULL DEFAULT 'B1',
       ubicacion TEXT DEFAULT '',
       lista_nominal INTEGER DEFAULT 0,
+      folio_boletas_apertura VARCHAR(160) DEFAULT '',
+      actas_entregadas INTEGER DEFAULT 0,
       rc_nombre VARCHAR(160) DEFAULT '',
       rg_nombre VARCHAR(160) DEFAULT '',
       estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
@@ -674,6 +676,8 @@ async function inicializarTablasJornada() {
       UNIQUE(seccion, tipo)
     );
 
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS folio_boletas_apertura VARCHAR(160) DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS actas_entregadas INTEGER DEFAULT 0;
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_foto TEXT DEFAULT '';
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_nombre VARCHAR(160) DEFAULT '';
 
@@ -2353,6 +2357,11 @@ app.post('/api/jornada/casillas', async (req, res) => {
     const tipo = normalizarCasillaTipo(req.body.tipo || 'B1');
     const ubicacion = normalizarTexto(req.body.ubicacion || '');
     const lista_nominal = Math.max(0, Number(req.body.lista_nominal) || 0);
+    const folio_boletas_apertura = normalizarTexto(req.body.folio_boletas_apertura || '').slice(0, 160);
+    const tieneActasValor = req.body.actas_entregadas !== undefined &&
+      req.body.actas_entregadas !== null &&
+      String(req.body.actas_entregadas).trim() !== '';
+    const actas_entregadas = tieneActasValor ? Math.max(0, Number(req.body.actas_entregadas) || 0) : 0;
     const rc_nombre = normalizarTexto(req.body.rc_nombre || '');
     const rg_nombre = normalizarTexto(req.body.rg_nombre || '');
     const estado = ['PENDIENTE', 'INSTALADA', 'CERRADA'].includes(normalizarTexto(req.body.estado))
@@ -2370,11 +2379,13 @@ app.post('/api/jornada/casillas', async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO jornada_casillas
-        (seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre, actualizado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CURRENT_TIMESTAMP)
+        (seccion, tipo, ubicacion, lista_nominal, folio_boletas_apertura, actas_entregadas, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre, actualizado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP)
        ON CONFLICT (seccion, tipo) DO UPDATE SET
          ubicacion = CASE WHEN EXCLUDED.ubicacion <> '' THEN EXCLUDED.ubicacion ELSE jornada_casillas.ubicacion END,
          lista_nominal = CASE WHEN EXCLUDED.lista_nominal > 0 THEN EXCLUDED.lista_nominal ELSE jornada_casillas.lista_nominal END,
+         folio_boletas_apertura = CASE WHEN EXCLUDED.folio_boletas_apertura <> '' THEN EXCLUDED.folio_boletas_apertura ELSE jornada_casillas.folio_boletas_apertura END,
+         actas_entregadas = CASE WHEN $15 = TRUE THEN EXCLUDED.actas_entregadas ELSE jornada_casillas.actas_entregadas END,
          rc_nombre = CASE WHEN EXCLUDED.rc_nombre <> '' THEN EXCLUDED.rc_nombre ELSE jornada_casillas.rc_nombre END,
          rg_nombre = CASE WHEN EXCLUDED.rg_nombre <> '' THEN EXCLUDED.rg_nombre ELSE jornada_casillas.rg_nombre END,
          estado = EXCLUDED.estado,
@@ -2385,7 +2396,23 @@ app.post('/api/jornada/casillas', async (req, res) => {
          evidencia_nombre = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_nombre ELSE jornada_casillas.evidencia_nombre END,
          actualizado_en = CURRENT_TIMESTAMP
        RETURNING *`,
-      [seccion, tipo, ubicacion, lista_nominal, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre]
+      [
+        seccion,
+        tipo,
+        ubicacion,
+        lista_nominal,
+        folio_boletas_apertura,
+        actas_entregadas,
+        rc_nombre,
+        rg_nombre,
+        estado,
+        hora_instalacion,
+        hora_cierre,
+        observaciones,
+        evidencia_foto,
+        evidencia_nombre,
+        tieneActasValor
+      ]
     );
 
     res.status(201).json({ ok: true, registro: result.rows[0] });
@@ -2411,16 +2438,23 @@ app.patch('/api/jornada/casillas/:id/estado', async (req, res) => {
 
     const horaInst = String(req.body.hora_instalacion || '').trim() || (estado === 'INSTALADA' ? horaActual : '');
     const horaCie = String(req.body.hora_cierre || '').trim() || (estado === 'CERRADA' ? horaActual : '');
+    const folioBoletas = normalizarTexto(req.body.folio_boletas_apertura || '').slice(0, 160);
+    const tieneActasValor = req.body.actas_entregadas !== undefined &&
+      req.body.actas_entregadas !== null &&
+      String(req.body.actas_entregadas).trim() !== '';
+    const actasEntregadas = tieneActasValor ? Math.max(0, Number(req.body.actas_entregadas) || 0) : 0;
 
     const result = await pool.query(
       `UPDATE jornada_casillas SET
          estado = $1,
          hora_instalacion = CASE WHEN $2 <> '' THEN $2 ELSE hora_instalacion END,
          hora_cierre = CASE WHEN $3 <> '' THEN $3 ELSE hora_cierre END,
+         folio_boletas_apertura = CASE WHEN $4 <> '' THEN $4 ELSE folio_boletas_apertura END,
+         actas_entregadas = CASE WHEN $5 = TRUE THEN $6 ELSE actas_entregadas END,
          actualizado_en = CURRENT_TIMESTAMP
-       WHERE id = $4
+       WHERE id = $7
        RETURNING *`,
-      [estado, horaInst, horaCie, id]
+      [estado, horaInst, horaCie, folioBoletas, tieneActasValor, actasEntregadas, id]
     );
 
     if (result.rowCount === 0) {
@@ -2435,8 +2469,27 @@ app.patch('/api/jornada/casillas/:id/estado', async (req, res) => {
 
 app.delete('/api/jornada/casillas/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM jornada_casillas WHERE id = $1', [Number(req.params.id)]);
-    res.json({ ok: true });
+    const id = Number(req.params.id);
+    const rolSolicitante = String(
+      (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
+    ).trim().toLowerCase();
+
+    if (rolSolicitante && rolSolicitante !== 'admin') {
+      return res.status(403).json({
+        error: 'Solo el super usuario (admin) puede eliminar casillas registradas o instaladas.'
+      });
+    }
+
+    const result = await pool.query(
+      'DELETE FROM jornada_casillas WHERE id = $1 RETURNING id, seccion, tipo, estado',
+      [id]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Casilla no encontrada.' });
+    }
+
+    res.json({ ok: true, eliminada: result.rows[0] });
   } catch (err) {
     console.error('Error DELETE /api/jornada/casillas/:id:', err);
     res.status(500).json({ error: 'No se pudo eliminar la casilla.' });

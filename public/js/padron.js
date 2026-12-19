@@ -228,10 +228,22 @@ async function sincronizarAperturaCasillaConServidor() {
         hora_instalacion: encontrada.hora_instalacion || '',
         hora_cierre: encontrada.hora_cierre || '',
         ubicacion: encontrada.ubicacion || '',
-        lista_nominal: encontrada.lista_nominal || 0,
+        lista_nominal: Number(encontrada.lista_nominal) || 0,
+        folio_boletas_apertura: encontrada.folio_boletas_apertura || '',
+        actas_entregadas: Number(encontrada.actas_entregadas) || 0,
         rc_nombre: encontrada.rc_nombre || '',
         rg_nombre: encontrada.rg_nombre || ''
       });
+    } else if (local) {
+      const cola = typeof obtenerColaOffline === 'function' ? obtenerColaOffline() : [];
+      const tienePendienteOffline = cola.some(
+        a => a.tipo === 'je_casilla_nueva' &&
+             String(a.body?.seccion || '').replace(/\D/g, '').padStart(4, '0') === secNorm &&
+             String(a.body?.tipo || '').toUpperCase() === String(local.tipo || '').toUpperCase()
+      );
+      if (!tienePendienteOffline) {
+        limpiarCasillaActivaOperador();
+      }
     }
   } catch (_) {}
 }
@@ -312,6 +324,11 @@ function refrescarFlujoOperadorCasilla() {
     const partes = [];
     if (casillaActiva.hora_instalacion) partes.push(`Apertura: ${casillaActiva.hora_instalacion}`);
     if (casillaActiva.hora_cierre) partes.push(`Cierre: ${casillaActiva.hora_cierre}`);
+    if (casillaActiva.folio_boletas_apertura) partes.push(`Boletas: ${casillaActiva.folio_boletas_apertura}`);
+    if (Number(casillaActiva.actas_entregadas) > 0) {
+      const lnTxt = Number(casillaActiva.lista_nominal) > 0 ? ` / LN: ${casillaActiva.lista_nominal}` : '';
+      partes.push(`Actas: ${casillaActiva.actas_entregadas}${lnTxt}`);
+    }
     if (casillaActiva.ubicacion) partes.push(casillaActiva.ubicacion);
     detEl.textContent = partes.join(' · ');
   }
@@ -340,13 +357,18 @@ async function guardarAperturaCasillaOperador(e) {
   }
 
   const evObj = typeof obtenerEvidenciaAdjunta === 'function' ? obtenerEvidenciaAdjunta('apertura_pl') : null;
+  const folioBoletas = String(document.getElementById('pl-ap-folio-boletas')?.value || '').trim().toUpperCase();
+  const rawActas = String(document.getElementById('pl-ap-actas')?.value ?? '').trim();
+  const actasEntregadas = rawActas === '' ? '' : Math.max(0, Number(rawActas) || 0);
 
   const payload = {
     seccion,
     tipo,
     estado: 'INSTALADA',
     hora_instalacion: horaInstalacion,
-    lista_nominal: Number(document.getElementById('pl-ap-lista')?.value) || 0,
+    lista_nominal: Math.max(0, Number(document.getElementById('pl-ap-lista')?.value) || 0),
+    folio_boletas_apertura: folioBoletas,
+    actas_entregadas: actasEntregadas,
     rc_nombre: String(document.getElementById('pl-ap-rc')?.value || '').trim().toUpperCase(),
     rg_nombre: String(document.getElementById('pl-ap-rg')?.value || '').trim().toUpperCase(),
     ubicacion,
@@ -376,6 +398,8 @@ async function guardarAperturaCasillaOperador(e) {
       hora_instalacion: horaInstalacion,
       ubicacion,
       lista_nominal: payload.lista_nominal,
+      folio_boletas_apertura: data.registro?.folio_boletas_apertura ?? folioBoletas,
+      actas_entregadas: data.registro?.actas_entregadas ?? (actasEntregadas === '' ? 0 : actasEntregadas),
       rc_nombre: payload.rc_nombre,
       rg_nombre: payload.rg_nombre
     });
@@ -399,6 +423,8 @@ async function guardarAperturaCasillaOperador(e) {
         hora_instalacion: horaInstalacion,
         ubicacion,
         lista_nominal: payload.lista_nominal,
+        folio_boletas_apertura: folioBoletas,
+        actas_entregadas: actasEntregadas === '' ? 0 : actasEntregadas,
         rc_nombre: payload.rc_nombre,
         rg_nombre: payload.rg_nombre
       });
