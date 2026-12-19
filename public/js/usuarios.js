@@ -1,5 +1,5 @@
 // ==========================================
-// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC Y PROPIETARIO/SUPLENTE)
+// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC, BREVO API Y PROPIETARIO/SUPLENTE)
 // ==========================================
 function normalizarRolUsuarioUI(rol) {
   if (rol === 'pase_lista') return 'rc';
@@ -15,7 +15,7 @@ function etiquetaRolUsuario(rol) {
 }
 
 function toggleCampoSeccionUsuario() {
-  const rol = document.getElementById('usu-rol').value;
+  const rol = document.getElementById('usu-rol')?.value || 'capturista';
   const grupoSec = document.getElementById('grupo-usu-seccion');
   const grupoZona = document.getElementById('grupo-usu-zona');
   const grupoRep = document.getElementById('grupo-usu-representacion');
@@ -26,24 +26,37 @@ function toggleCampoSeccionUsuario() {
   const esRC = rol === 'rc' || rol === 'pase_lista';
   const esCZ = rol === 'coord_zona';
 
-  grupoSec.classList.toggle('oculto', !esRC);
-  grupoZona.classList.toggle('oculto', !esCZ);
+  if (grupoSec) grupoSec.classList.toggle('oculto', !esRC);
+  if (grupoZona) grupoZona.classList.toggle('oculto', !esCZ);
   if (grupoRep) grupoRep.classList.toggle('oculto', !esRC);
 
-  inpSec.required = esRC;
-  selZona.required = esCZ;
-  if (selRep) selRep.required = esRC;
-
-  if (!esRC) inpSec.value = '';
-  if (!esCZ) selZona.value = '';
-  if (!esRC && selRep) selRep.value = '';
+  if (inpSec) {
+    inpSec.required = esRC;
+    if (!esRC) inpSec.value = '';
+  }
+  if (selZona) {
+    selZona.required = esCZ;
+    if (!esCZ) selZona.value = '';
+  }
+  if (selRep) {
+    selRep.required = esRC;
+    if (!esRC) selRep.value = 'PROPIETARIO';
+  }
 }
 
 async function cargarUsuarios() {
   if (!esSuperUsuario()) return;
-  const res = await fetch('/api/usuarios');
-  cacheUsuarios = await res.json();
-  renderizarUsuariosTabla();
+  try {
+    const res = await fetch('/api/usuarios');
+    if (!res.ok) {
+      console.error(`Error al cargar usuarios (HTTP ${res.status})`);
+      return;
+    }
+    cacheUsuarios = await res.json();
+    renderizarUsuariosTabla();
+  } catch (err) {
+    console.error('Error de conexión al cargar usuarios:', err);
+  }
 }
 
 function renderizarUsuariosTabla() {
@@ -127,44 +140,63 @@ function exportarPDFUsuarios() {
 
 async function crearUsuario(e) {
   e.preventDefault();
-  const nombre = document.getElementById('usu-nombre').value.trim();
-  const telefono = document.getElementById('usu-telefono').value.trim();
-  const correo = document.getElementById('usu-correo').value.trim();
-  const rol = document.getElementById('usu-rol').value;
-  const seccion_asignada = document.getElementById('usu-seccion').value.trim();
-  const zona_asignada = document.getElementById('usu-zona').value;
+  const btnSubmit = document.querySelector('#form-usuario button[type="submit"]');
+  const textoOriginal = btnSubmit ? btnSubmit.textContent : '';
+
+  const nombre = document.getElementById('usu-nombre')?.value.trim() || '';
+  const telefono = document.getElementById('usu-telefono')?.value.trim() || '';
+  const correo = document.getElementById('usu-correo')?.value.trim() || '';
+  const rol = document.getElementById('usu-rol')?.value || 'capturista';
+  const seccion_asignada = document.getElementById('usu-seccion')?.value.trim() || '';
+  const zona_asignada = document.getElementById('usu-zona')?.value || '';
   const tipo_representacion = document.getElementById('usu-representacion')?.value || '';
 
-  const res = await fetch('/api/usuarios', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      nombre,
-      telefono,
-      correo,
-      rol,
-      seccion_asignada,
-      zona_asignada,
-      tipo_representacion
-    })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.error || 'No se pudo crear el usuario.');
-    return;
+  if (btnSubmit) {
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = '⏳ Creando y enviando...';
   }
 
-  document.getElementById('form-usuario').reset();
-  toggleCampoSeccionUsuario();
+  try {
+    const res = await fetch('/api/usuarios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nombre,
+        telefono,
+        correo,
+        rol,
+        seccion_asignada,
+        zona_asignada,
+        tipo_representacion
+      })
+    });
 
-  const avisoCorreo = data.correoEnviado
-    ? `Correo enviado a ${correo}.`
-    : `No se pudo enviar correo automáticamente (${data.motivoCorreo || 'revisa SMTP en Render'}). Comparte estas credenciales manualmente:`;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.error || `No se pudo crear el usuario (HTTP ${res.status}).`);
+      return;
+    }
 
-  alert(
-    `Usuario creado correctamente.\n${avisoCorreo}\n\nUsuario: ${data.usuario}\nContraseña temporal: ${data.passwordTemporal}`
-  );
-  cargarUsuarios();
+    document.getElementById('form-usuario')?.reset();
+    toggleCampoSeccionUsuario();
+
+    const avisoCorreo = data.correoEnviado
+      ? `Correo enviado a ${correo}.`
+      : `Usuario guardado, pero no se pudo enviar el correo (${data.motivoCorreo || 'revisa BREVO_API_KEY y BREVO_SENDER_EMAIL en Render'}). Comparte estas credenciales manualmente:`;
+
+    alert(
+      `Usuario creado correctamente.\n${avisoCorreo}\n\nUsuario: ${data.usuario}\nContraseña temporal: ${data.passwordTemporal}`
+    );
+    await cargarUsuarios();
+  } catch (err) {
+    console.error('Error creando usuario:', err);
+    alert('Error de conexión con el servidor al crear el usuario. Verifica tu red e intenta de nuevo.');
+  } finally {
+    if (btnSubmit) {
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = textoOriginal;
+    }
+  }
 }
 
 async function cambiarRolUsuario(id, nuevoRol) {
@@ -190,20 +222,36 @@ async function cambiarRolUsuario(id, nuevoRol) {
     }
   }
 
-  const res = await fetch(`/api/usuarios/${id}/rol`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rol: nuevoRol, seccion_asignada, zona_asignada, tipo_representacion })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.error || 'No se pudo cambiar el rol.');
+  try {
+    const res = await fetch(`/api/usuarios/${id}/rol`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rol: nuevoRol, seccion_asignada, zona_asignada, tipo_representacion })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.error || 'No se pudo cambiar el rol.');
+    }
+  } catch (err) {
+    console.error('Error cambiando rol:', err);
+    alert('Error de conexión al cambiar el rol del usuario.');
+  } finally {
+    cargarUsuarios();
   }
-  cargarUsuarios();
 }
 
 async function eliminarUsuario(id) {
   if (!confirm('¿Eliminar este usuario?')) return;
-  const res = await fetch(`/api/usuarios/${id}`, { method: 'DELETE' });
-  if (res.ok) cargarUsuarios();
+  try {
+    const res = await fetch(`/api/usuarios/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      cargarUsuarios();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'No se pudo eliminar el usuario.');
+    }
+  } catch (err) {
+    console.error('Error eliminando usuario:', err);
+    alert('Error de conexión al eliminar el usuario.');
+  }
 }

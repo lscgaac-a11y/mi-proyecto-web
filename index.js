@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const { GoogleGenAI, Type } = require('@google/genai');
-const nodemailer = require('nodemailer');
+let nodemailer = null;
+try { nodemailer = require('nodemailer'); } catch (_) {}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -35,19 +36,85 @@ function obtenerClienteAI() {
 let transportadorCorreo = null;
 function obtenerTransportadorCorreo() {
   if (transportadorCorreo) return transportadorCorreo;
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+  if (!nodemailer || !process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
     return null;
   }
   transportadorCorreo = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: Number(process.env.SMTP_PORT || 587) === 465,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
     auth: {
       user: process.env.SMTP_USER,
       pass: process.env.SMTP_PASS
     }
   });
   return transportadorCorreo;
+}
+
+async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, texto }) {
+  // Prioridad 1: API HTTPS de Brevo (puerto 443, no bloqueado por Render)
+  if (process.env.BREVO_API_KEY && process.env.BREVO_SENDER_EMAIL) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'api-key': process.env.BREVO_API_KEY.trim()
+        },
+        body: JSON.stringify({
+          sender: {
+            name: (process.env.BREVO_SENDER_NAME || 'Cunduacan 2027').trim(),
+            email: process.env.BREVO_SENDER_EMAIL.trim()
+          },
+          to: [{ email: correoDestino, name: nombreDestino || correoDestino }],
+          subject: asunto,
+          textContent: texto
+        }),
+        signal: controller.signal
+      });
+
+      if (!resp.ok) {
+        const detalle = await resp.text().catch(() => '');
+        console.error(`Error Brevo API (${resp.status}):`, detalle);
+        return { enviado: false, motivo: `Brevo ${resp.status}: ${detalle.slice(0, 140)}` };
+      }
+
+      return { enviado: true, motivo: '' };
+    } catch (err) {
+      console.error('Error conectando con Brevo API:', err);
+      return {
+        enviado: false,
+        motivo: err.name === 'AbortError' ? 'Timeout conectando con Brevo API' : (err.message || 'Error Brevo API')
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Respaldo: SMTP tradicional (solo si el servidor permite salida por 465/587)
+  const transporter = obtenerTransportadorCorreo();
+  if (!transporter) {
+    return { enviado: false, motivo: 'Falta configurar BREVO_API_KEY y BREVO_SENDER_EMAIL en Render' };
+  }
+
+  try {
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to: correoDestino,
+      subject: asunto,
+      text: texto
+    });
+    return { enviado: true, motivo: '' };
+  } catch (mailErr) {
+    console.error('Error enviando correo SMTP:', mailErr);
+    return { enviado: false, motivo: mailErr?.message || 'error SMTP' };
+  }
 }
 
 // Catálogo oficial de las 60 secciones electorales de Cunduacán, Tabasco
@@ -883,47 +950,33 @@ app.post('/api/usuarios', async (req, res) => {
       [nombreNorm, telefonoNorm, correoNorm, usuarioGenerado, passwordTemporal, rolFinal, sec, zonaNum, repFinal]
     );
 
-    let correoEnviado = false;
-    let motivoCorreo = '';
-    const transporter = obtenerTransportadorCorreo();
+    const detalleAsignacion = rolFinal === 'rc'
+      ? `Sección ${sec} (${repFinal})`
+      : (rolFinal === 'coord_zona' ? `Zona ${zonaNum}` : 'General');
 
-    if (!transporter) {
-      motivoCorreo = 'SMTP no configurado';
-    } else {
-      try {
-        const detalleAsignacion = rolFinal === 'rc'
-          ? `Sección ${sec} (${repFinal})`
-          : (rolFinal === 'coord_zona' ? `Zona ${zonaNum}` : 'General');
-
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM || process.env.SMTP_USER,
-          to: correoNorm,
-          subject: 'Cunduacán 2027 · Acceso al Sistema Territorial',
-          text: [
-            `Hola ${nombreNorm},`,
-            '',
-            'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
-            `Rol: ${rolFinal.toUpperCase()}`,
-            `Asignación: ${detalleAsignacion}`,
-            `Usuario: ${usuarioGenerado}`,
-            `Contraseña temporal: ${passwordTemporal}`,
-            '',
-            'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
-          ].join('\n')
-        });
-        correoEnviado = true;
-      } catch (mailErr) {
-        console.error('Error enviando correo de credenciales:', mailErr);
-        motivoCorreo = mailErr?.message || 'error SMTP';
-      }
-    }
+    const resultadoCorreo = await enviarCorreoCredenciales({
+      correoDestino: correoNorm,
+      nombreDestino: nombreNorm,
+      asunto: 'Cunduacán 2027 · Acceso al Sistema Territorial',
+      texto: [
+        `Hola ${nombreNorm},`,
+        '',
+        'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
+        `Rol: ${rolFinal.toUpperCase()}`,
+        `Asignación: ${detalleAsignacion}`,
+        `Usuario: ${usuarioGenerado}`,
+        `Contraseña temporal: ${passwordTemporal}`,
+        '',
+        'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
+      ].join('\n')
+    });
 
     res.json({
       ok: true,
       usuario: usuarioGenerado,
       passwordTemporal,
-      correoEnviado,
-      motivoCorreo
+      correoEnviado: resultadoCorreo.enviado,
+      motivoCorreo: resultadoCorreo.motivo
     });
   } catch (err) {
     console.error(err);
