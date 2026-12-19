@@ -1,5 +1,5 @@
 // ==========================================
-// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC, BREVO API Y PROPIETARIO/SUPLENTE)
+// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC, BREVO API, REENVÍO Y PROPIETARIO/SUPLENTE)
 // ==========================================
 function normalizarRolUsuarioUI(rol) {
   if (rol === 'pase_lista') return 'rc';
@@ -68,6 +68,7 @@ function renderizarUsuariosTabla() {
   tbody.innerHTML = meta.itemsPagina.map(u => {
     const rolNorm = normalizarRolUsuarioUI(u.rol);
     const esAdminBase = u.usuario === 'admin';
+    const tieneCorreo = Boolean(u.correo && String(u.correo).includes('@'));
     const repTexto = u.tipo_representacion ? ` · ${u.tipo_representacion}` : '';
     const ubicacionTexto = rolNorm === 'rc'
       ? `Sec. ${u.seccion_asignada || '-'}${repTexto}`
@@ -79,6 +80,14 @@ function renderizarUsuariosTabla() {
       u.telefono ? `📞 ${u.telefono}` : '',
       u.correo ? `✉️ ${u.correo}` : ''
     ].filter(Boolean).join('<br>');
+
+    const btnReenviar = tieneCorreo
+      ? `<button type="button" class="btn btn-sm btn-editar" onclick="reenviarCredencialesUsuario(${u.id}, this)" title="Reenviar credenciales por correo">✉️ Reenviar</button>`
+      : '';
+
+    const btnEliminar = esAdminBase
+      ? '<span style="color:#6b7280; font-size:0.82rem;">Protegido</span>'
+      : `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarUsuario(${u.id})">Eliminar</button>`;
 
     return `
       <tr>
@@ -100,9 +109,10 @@ function renderizarUsuariosTabla() {
         </td>
         <td>${ubicacionTexto}</td>
         <td class="no-print">
-          ${esAdminBase
-            ? '<span style="color:#6b7280; font-size:0.82rem;">Protegido</span>'
-            : `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarUsuario(${u.id})">Eliminar</button>`}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            ${btnReenviar}
+            ${btnEliminar}
+          </div>
         </td>
       </tr>
     `;
@@ -195,6 +205,48 @@ async function crearUsuario(e) {
     if (btnSubmit) {
       btnSubmit.disabled = false;
       btnSubmit.textContent = textoOriginal;
+    }
+  }
+}
+
+async function reenviarCredencialesUsuario(id, btnEl) {
+  const reg = cacheUsuarios.find(u => String(u.id) === String(id));
+  const destinoTxt = reg && reg.correo ? reg.correo : 'su correo registrado';
+
+  if (!confirm(`¿Reenviar las credenciales de acceso a ${destinoTxt}?`)) return;
+
+  const textoOriginal = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Enviando...';
+  }
+
+  try {
+    const res = await fetch(`/api/usuarios/${id}/reenviar-credenciales`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      alert(data.error || `No se pudieron reenviar las credenciales (HTTP ${res.status}).`);
+      return;
+    }
+
+    if (data.correoEnviado) {
+      alert(`Credenciales reenviadas correctamente a ${data.correo || destinoTxt}.`);
+    } else {
+      alert(
+        `No se pudo enviar el correo (${data.motivoCorreo || 'revisa BREVO_API_KEY y BREVO_SENDER_EMAIL en Render'}).`
+      );
+    }
+  } catch (err) {
+    console.error('Error reenviando credenciales:', err);
+    alert('Error de conexión con el servidor al intentar reenviar las credenciales.');
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = textoOriginal;
     }
   }
 }

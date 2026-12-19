@@ -82,22 +82,37 @@ function construirPlantillaCorreoCredenciales({
   detalleAsignacion,
   usuario,
   passwordTemporal,
-  urlSistema
+  urlSistema,
+  esReenvio = false,
+  requiereCambio = true
 }) {
   const rolMayus = String(rol || '').toUpperCase();
   const urlLimpia = String(urlSistema || '').trim();
+  const etiquetaPassword = requiereCambio ? 'Contraseña temporal' : 'Contraseña de acceso';
+  const introTexto = esReenvio
+    ? 'Te reenviamos tus credenciales de acceso al Sistema Territorial Cunduacán 2027.'
+    : 'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.';
+  const introHtml = esReenvio
+    ? 'Te reenviamos los datos de tu cuenta para ingresar al Sistema Territorial:'
+    : 'Se ha creado tu cuenta de acceso al Sistema Territorial. Aquí tienes tus datos para ingresar:';
+  const notaTexto = requiereCambio
+    ? 'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
+    : 'Mantén tus credenciales en un lugar seguro y no las compartas.';
+  const notaHtml = requiereCambio
+    ? '<strong>Nota de seguridad:</strong> Al iniciar sesión por primera vez, el sistema te pedirá cambiar esta contraseña temporal por una personal.'
+    : '<strong>Nota de seguridad:</strong> Mantén tus credenciales en un lugar seguro y no las compartas con terceros.';
 
   const texto = [
     `Hola ${nombre},`,
     '',
-    'Se ha creado tu acceso al Sistema Territorial Cunduacán 2027.',
+    introTexto,
     `Rol: ${rolMayus}`,
     `Asignación: ${detalleAsignacion}`,
     `Usuario: ${usuario}`,
-    `Contraseña temporal: ${passwordTemporal}`,
+    `${etiquetaPassword}: ${passwordTemporal}`,
     urlLimpia ? `Acceso al sistema: ${urlLimpia}` : '',
     '',
-    'Al iniciar sesión por primera vez el sistema te pedirá cambiar tu contraseña.'
+    notaTexto
   ].filter(Boolean).join('\n');
 
   const bloqueBotonHtml = urlLimpia
@@ -137,7 +152,7 @@ function construirPlantillaCorreoCredenciales({
             <td style="padding:24px;">
               <p style="margin:0 0 12px 0; font-size:16px;">Hola, <strong>${escaparHTML(nombre)}</strong>:</p>
               <p style="margin:0 0 18px 0; font-size:14px; line-height:1.5; color:#374151;">
-                Se ha creado tu cuenta de acceso al Sistema Territorial. Aquí tienes tus datos para ingresar:
+                ${introHtml}
               </p>
 
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:14px 16px;">
@@ -154,7 +169,7 @@ function construirPlantillaCorreoCredenciales({
                   <td style="padding:6px 0; font-size:15px; font-weight:700; font-family:monospace; color:#111827; border-top:1px solid #ede9fe;">${escaparHTML(usuario)}</td>
                 </tr>
                 <tr>
-                  <td style="padding:6px 0; font-size:13px; color:#6b7280; border-top:1px solid #ede9fe;">Contraseña temporal</td>
+                  <td style="padding:6px 0; font-size:13px; color:#6b7280; border-top:1px solid #ede9fe;">${escaparHTML(etiquetaPassword)}</td>
                   <td style="padding:6px 0; font-size:15px; font-weight:700; font-family:monospace; color:#6b21a8; border-top:1px solid #ede9fe;">${escaparHTML(passwordTemporal)}</td>
                 </tr>
               </table>
@@ -162,7 +177,7 @@ function construirPlantillaCorreoCredenciales({
               ${bloqueBotonHtml}
 
               <div style="background:#fef3c7; border-left:4px solid #d97706; padding:10px 12px; border-radius:6px; font-size:13px; color:#92400e; line-height:1.45;">
-                <strong>Nota de seguridad:</strong> Al iniciar sesión por primera vez, el sistema te pedirá cambiar esta contraseña temporal por una personal.
+                ${notaHtml}
               </div>
             </td>
           </tr>
@@ -1092,7 +1107,9 @@ app.post('/api/usuarios', async (req, res) => {
       detalleAsignacion,
       usuario: usuarioGenerado,
       passwordTemporal,
-      urlSistema
+      urlSistema,
+      esReenvio: false,
+      requiereCambio: true
     });
 
     const resultadoCorreo = await enviarCorreoCredenciales({
@@ -1113,6 +1130,62 @@ app.post('/api/usuarios', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(400).json({ error: 'No se pudo crear el usuario (verifica los datos).' });
+  }
+});
+
+app.post('/api/usuarios/:id/reenviar-credenciales', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio FROM usuarios WHERE id = $1',
+      [req.params.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Usuario no encontrado.' });
+    }
+
+    const u = result.rows[0];
+    const correoNorm = normalizarCorreo(u.correo);
+    if (!correoNorm || !correoNorm.includes('@')) {
+      return res.status(400).json({ error: 'Este usuario no tiene un correo electrónico válido registrado.' });
+    }
+
+    const rolFinal = u.rol === 'pase_lista' ? 'rc' : (u.rol || 'capturista');
+    const detalleAsignacion = rolFinal === 'rc'
+      ? `Sección ${u.seccion_asignada || '-'}${u.tipo_representacion ? ` (${u.tipo_representacion})` : ''}`
+      : (rolFinal === 'coord_zona' ? `Zona ${u.zona_asignada || '-'}` : 'General');
+
+    const nombreDestino = u.nombre || u.usuario;
+    const urlSistema = obtenerUrlSistema(req);
+    const { texto, html } = construirPlantillaCorreoCredenciales({
+      nombre: nombreDestino,
+      rol: rolFinal,
+      detalleAsignacion,
+      usuario: u.usuario,
+      passwordTemporal: u.password,
+      urlSistema,
+      esReenvio: true,
+      requiereCambio: Boolean(u.requiere_cambio)
+    });
+
+    const resultadoCorreo = await enviarCorreoCredenciales({
+      correoDestino: correoNorm,
+      nombreDestino,
+      asunto: 'Cunduacán 2027 · Reenvío de Acceso al Sistema Territorial',
+      texto,
+      html
+    });
+
+    res.json({
+      ok: true,
+      correo: correoNorm,
+      usuario: u.usuario,
+      correoEnviado: resultadoCorreo.enviado,
+      motivoCorreo: resultadoCorreo.motivo
+    });
+  } catch (err) {
+    console.error('Error reenviando credenciales:', err);
+    res.status(500).json({ error: 'Error interno al reenviar las credenciales.' });
   }
 });
 
