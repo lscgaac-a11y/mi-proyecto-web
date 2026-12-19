@@ -1,5 +1,5 @@
 // ==========================================
-// 6. JORNADA ELECTORAL (CASILLAS, INCIDENCIAS, CÓMPUTO, EVIDENCIAS EN INDEXEDDB Y PDF IMPUGNACIÓN)
+// 6. JORNADA ELECTORAL (CASILLAS, CIERRE/CANCELACIÓN, INCIDENCIAS, CÓMPUTO, EVIDENCIAS EN INDEXEDDB Y PDF IMPUGNACIÓN)
 // ==========================================
 const CLAVE_CACHE_JE_CASILLAS = 'territorial_cache_je_casillas_v1';
 const CLAVE_CACHE_JE_INCIDENCIAS = 'territorial_cache_je_incidencias_v1';
@@ -13,9 +13,128 @@ let eventosJornadaConfigurados = false;
 
 const evidenciasAdjuntasJE = new Map();
 
+const CHECKLIST_CIERRE_IDS = [
+  { id: 'pl-chk-cierre-votacion', clave: 'cierre_votacion' },
+  { id: 'pl-chk-cancelacion-sobrantes', clave: 'cancelacion_sobrantes' },
+  { id: 'pl-chk-cuadre-boletas', clave: 'cuadre_boletas' },
+  { id: 'pl-chk-copia-actas', clave: 'copia_actas' },
+  { id: 'pl-chk-sabana-publicada', clave: 'sabana_publicada' },
+  { id: 'pl-chk-paquete-sellado', clave: 'paquete_sellado' }
+];
+
 function normalizarSeccionJE(sec) {
   const limpio = String(sec || '').replace(/\D/g, '').trim();
   return limpio ? limpio.padStart(4, '0') : '';
+}
+
+function parsearChecklistCierre(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function contarChecklistCierreCompletado(raw) {
+  const obj = parsearChecklistCierre(raw);
+  return CHECKLIST_CIERRE_IDS.filter(item => Boolean(obj[item.clave])).length;
+}
+
+function obtenerChecklistCierreDesdeDOM() {
+  const obj = {};
+  CHECKLIST_CIERRE_IDS.forEach(item => {
+    const el = document.getElementById(item.id);
+    obj[item.clave] = Boolean(el && el.checked);
+  });
+  return obj;
+}
+
+function cargarChecklistCierreEnDOM(raw) {
+  const obj = parsearChecklistCierre(raw);
+  CHECKLIST_CIERRE_IDS.forEach(item => {
+    const el = document.getElementById(item.id);
+    if (el) el.checked = Boolean(obj[item.clave]);
+  });
+  actualizarProgresoChecklistCierre();
+}
+
+function actualizarProgresoChecklistCierre() {
+  const badge = document.getElementById('pl-checklist-progreso');
+  if (!badge) return;
+  const total = CHECKLIST_CIERRE_IDS.length;
+  const hechos = CHECKLIST_CIERRE_IDS.filter(item => {
+    const el = document.getElementById(item.id);
+    return Boolean(el && el.checked);
+  }).length;
+
+  badge.textContent = `${hechos} / ${total} verificados`;
+  badge.classList.toggle('badge-verde', hechos === total);
+  badge.classList.toggle('badge-morado', hechos < total);
+}
+
+function extraerNumeroFolio(txt) {
+  const limpio = String(txt || '').replace(/\D/g, '');
+  if (!limpio) return null;
+  const num = Number(limpio);
+  return Number.isFinite(num) ? num : null;
+}
+
+function actualizarCalculoSobrantesCierre() {
+  const iniTxt = document.getElementById('pl-cie-folio-sobrante-ini')?.value || '';
+  const finTxt = document.getElementById('pl-cie-folio-sobrante-fin')?.value || '';
+  const inpTotal = document.getElementById('pl-cie-boletas-sobrantes');
+
+  const nIni = extraerNumeroFolio(iniTxt);
+  const nFin = extraerNumeroFolio(finTxt);
+
+  if (inpTotal && nIni !== null && nFin !== null && nFin >= nIni) {
+    inpTotal.value = String(nFin - nIni + 1);
+  }
+
+  actualizarResumenCuadreCierre();
+}
+
+function actualizarResumenCuadreCierre() {
+  const box = document.getElementById('pl-cuadre-boletas-box');
+  if (!box) return;
+
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+  const secNorm = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
+  const casTipo = String(casillaActiva?.tipo || '').trim().toUpperCase();
+  const folioAp = casillaActiva?.folio_boletas_apertura || 'No capturado';
+  const actasEnt = Number(casillaActiva?.actas_entregadas) || 0;
+  const listaNom = Number(casillaActiva?.lista_nominal) || 0;
+
+  const iniTxt = String(document.getElementById('pl-cie-folio-sobrante-ini')?.value || '').trim().toUpperCase();
+  const finTxt = String(document.getElementById('pl-cie-folio-sobrante-fin')?.value || '').trim().toUpperCase();
+  const nIni = extraerNumeroFolio(iniTxt);
+  const nFin = extraerNumeroFolio(finTxt);
+  const sobrantes = Math.max(0, Number(document.getElementById('pl-cie-boletas-sobrantes')?.value) || 0);
+  const confirmados = obtenerConfirmadosPaseListaPorSeccion(secNorm, casTipo);
+
+  let alertaRango = '';
+  if (nIni !== null && nFin !== null && nFin < nIni) {
+    alertaRango = '<div style="color:#b91c1c; font-weight:700; margin-top:4px;">⚠️ El folio sobrante final es menor que el folio inicial. Revisa el rango.</div>';
+  }
+
+  const rangoTxt = (iniTxt || finTxt)
+    ? `${iniTxt || '?'} al ${finTxt || '?'}`
+    : 'Sin capturar';
+
+  box.innerHTML = `
+    <div>
+      <strong>Apertura:</strong> Folio boletas: <strong>${folioAp}</strong> ·
+      Actas entregadas: <strong>${actasEnt}</strong>${listaNom > 0 ? ` · Lista Nominal: <strong>${listaNom}</strong>` : ''}
+    </div>
+    <div style="margin-top:4px;">
+      <strong>Cierre actual:</strong> Sobrantes del <strong>${rangoTxt}</strong> (<strong>${sobrantes}</strong> boletas canceladas) ·
+      Confirmados en Pase de Lista: <strong>${confirmados}</strong>
+    </div>
+    ${alertaRango}
+  `;
 }
 
 function obtenerConfirmadosPaseListaPorSeccion(seccion, casillaTipo = '') {
@@ -105,7 +224,16 @@ function pintarVistaPreviaEvidenciaSlot(claveSlot, dataUrl, nombreArchivo) {
 
 async function restaurarEvidenciasDesdeIndexedDB() {
   if (typeof idbLeerEvidenciaFoto !== 'function') return;
-  const slots = ['apertura_pl', 'incidencia_pl', 'acta_pl', 'casilla_je', 'incidencia_je', 'acta_je'];
+  const slots = [
+    'apertura_pl',
+    'incidencia_pl',
+    'cancelacion_pl',
+    'acta_pl',
+    'casilla_je',
+    'cancelacion_je',
+    'incidencia_je',
+    'acta_je'
+  ];
   for (const slot of slots) {
     const reg = await idbLeerEvidenciaFoto(slot);
     if (reg && reg.foto) {
@@ -159,8 +287,10 @@ async function limpiarFotoEvidencia(claveSlot) {
   const mapaInputs = {
     apertura_pl: 'pl-ap-foto',
     incidencia_pl: 'pl-inc-foto',
+    cancelacion_pl: 'pl-cie-foto-cancelacion',
     acta_pl: 'pl-act-foto',
     casilla_je: 'je-cas-foto',
+    cancelacion_je: 'je-cas-foto-cancelacion',
     incidencia_je: 'je-inc-foto',
     acta_je: 'je-act-foto'
   };
@@ -201,34 +331,67 @@ function cerrarModalEvidenciaFoto() {
 
 function renderizarCeldaEvidenciaJE(coleccion, idRegistro, tituloBase, metaBase) {
   const item = (coleccion || []).find(r => String(r.id) === String(idRegistro));
-  if (!item || !item.evidencia_foto) {
+  if (!item) {
+    return '<span style="color:#9ca3af; font-size:0.78rem;">Sin foto</span>';
+  }
+
+  if (coleccion === cacheJornadaCasillas) {
+    const botones = [];
+    if (item.evidencia_foto) {
+      const safeTitulo = encodeURIComponent(`${tituloBase} · Apertura`);
+      const safeMeta = encodeURIComponent(metaBase);
+      const safeNombre = encodeURIComponent(item.evidencia_nombre || `apertura_${idRegistro}.jpg`);
+      botones.push(
+        `<button type="button" class="btn btn-sm btn-editar" onclick="verEvidenciaPorId('casilla', '${idRegistro}', '${safeTitulo}', '${safeMeta}', '${safeNombre}')">📷 Apertura</button>`
+      );
+    }
+    if (item.evidencia_cancelacion_foto) {
+      const rango = (item.folio_sobrantes_inicio || item.folio_sobrantes_fin)
+        ? ` · Sobrantes: ${item.folio_sobrantes_inicio || '?'} al ${item.folio_sobrantes_fin || '?'}`
+        : '';
+      const safeTitulo = encodeURIComponent(`${tituloBase} · Cancelación Boletas`);
+      const safeMeta = encodeURIComponent(`${metaBase}${rango}`);
+      const safeNombre = encodeURIComponent(item.evidencia_cancelacion_nombre || `cancelacion_${idRegistro}.jpg`);
+      botones.push(
+        `<button type="button" class="btn btn-sm btn-morado" onclick="verEvidenciaPorId('casilla_cancelacion', '${idRegistro}', '${safeTitulo}', '${safeMeta}', '${safeNombre}')">📷 Cancelación</button>`
+      );
+    }
+    if (botones.length === 0) {
+      return '<span style="color:#9ca3af; font-size:0.78rem;">Sin foto</span>';
+    }
+    return `<div style="display:flex; gap:4px; flex-wrap:wrap;">${botones.join('')}</div>`;
+  }
+
+  if (!item.evidencia_foto) {
     return '<span style="color:#9ca3af; font-size:0.78rem;">Sin foto</span>';
   }
   const safeTitulo = encodeURIComponent(tituloBase);
   const safeMeta = encodeURIComponent(metaBase);
   const safeNombre = encodeURIComponent(item.evidencia_nombre || `evidencia_${idRegistro}.jpg`);
-  const tipoCol = coleccion === cacheJornadaCasillas
-    ? 'casilla'
-    : (coleccion === cacheJornadaIncidencias ? 'incidencia' : 'acta');
+  const tipoCol = coleccion === cacheJornadaIncidencias ? 'incidencia' : 'acta';
   return `<button type="button" class="btn btn-sm btn-editar" onclick="verEvidenciaPorId('${tipoCol}', '${idRegistro}', '${safeTitulo}', '${safeMeta}', '${safeNombre}')">📷 Ver Foto</button>`;
 }
 
 function verEvidenciaPorId(tipoColeccion, idRegistro, safeTitulo, safeMeta, safeNombre) {
+  const esCancelacion = tipoColeccion === 'casilla_cancelacion';
   const mapa = {
     casilla: cacheJornadaCasillas,
+    casilla_cancelacion: cacheJornadaCasillas,
     incidencia: cacheJornadaIncidencias,
     acta: cacheJornadaActas
   };
   const lista = mapa[tipoColeccion] || [];
   const item = lista.find(r => String(r.id) === String(idRegistro));
-  if (!item || !item.evidencia_foto) {
+  const fotoUrl = esCancelacion ? item?.evidencia_cancelacion_foto : item?.evidencia_foto;
+
+  if (!item || !fotoUrl) {
     alert('No se encontró la imagen de evidencia.');
     return;
   }
   abrirModalEvidenciaFoto(
     decodeURIComponent(safeTitulo || 'Evidencia'),
     decodeURIComponent(safeMeta || ''),
-    item.evidencia_foto,
+    fotoUrl,
     decodeURIComponent(safeNombre || 'evidencia_jornada.jpg')
   );
 }
@@ -311,6 +474,18 @@ async function exportarPDFImpugnacionJornada() {
           String(c.tipo || 'B1').toUpperCase(),
           c.estado || '-',
           c.evidencia_nombre || `casilla_${c.id}.jpg`
+        ]);
+      }
+      if (c.evidencia_cancelacion_foto) {
+        const rangoTxt = (c.folio_sobrantes_inicio || c.folio_sobrantes_fin)
+          ? `FOLIOS ${c.folio_sobrantes_inicio || '?'}-${c.folio_sobrantes_fin || '?'}`
+          : (c.estado || 'CERRADA');
+        evidenciasIndice.push([
+          'CANCELACIÓN BOLETAS',
+          normalizarSeccionJE(c.seccion),
+          String(c.tipo || 'B1').toUpperCase(),
+          rangoTxt,
+          c.evidencia_cancelacion_nombre || `cancelacion_${c.id}.jpg`
         ]);
       }
     });
@@ -430,7 +605,7 @@ async function exportarPDFImpugnacionJornada() {
       cursorY += 2;
 
       doc.autoTable({
-        head: [['Origen', 'Sección', 'Casilla', 'Estatus', 'Archivo de Evidencia']],
+        head: [['Origen', 'Sección', 'Casilla', 'Estatus / Folios', 'Archivo de Evidencia']],
         body: evidenciasIndice.length > 0 ? evidenciasIndice : [['-', '-', '-', 'SIN EVIDENCIAS', '-']],
         startY: cursorY,
         theme: 'grid',
@@ -474,38 +649,70 @@ async function exportarPDFImpugnacionJornada() {
 }
 window.exportarPDFImpugnacionJornada = exportarPDFImpugnacionJornada;
 
-// --- SUBPESTAÑAS DEL OPERADOR EN CASILLA ---
+// --- SUBPESTAÑAS DEL OPERADOR EN CASILLA (PASE DE LISTA / INCIDENCIAS / CIERRE Y CANCELACIÓN / ACTA FINAL) ---
 function cambiarSubtabOperadorCasilla(subtab) {
   const bloqueLista = document.getElementById('pl-bloque-operativo');
   const bloqueInc = document.getElementById('pl-bloque-incidencia');
   const bloqueCierre = document.getElementById('pl-bloque-cierre');
+  const bloqueActa = document.getElementById('pl-bloque-acta');
 
   const btnLista = document.getElementById('pl-subtab-lista');
   const btnInc = document.getElementById('pl-subtab-incidencia');
   const btnCierre = document.getElementById('pl-subtab-cierre');
+  const btnActa = document.getElementById('pl-subtab-acta');
 
   if (bloqueLista) bloqueLista.classList.toggle('oculto', subtab !== 'lista');
   if (bloqueInc) bloqueInc.classList.toggle('oculto', subtab !== 'incidencia');
   if (bloqueCierre) bloqueCierre.classList.toggle('oculto', subtab !== 'cierre');
+  if (bloqueActa) bloqueActa.classList.toggle('oculto', subtab !== 'acta');
 
   [
     [btnLista, subtab === 'lista'],
     [btnInc, subtab === 'incidencia'],
-    [btnCierre, subtab === 'cierre']
+    [btnCierre, subtab === 'cierre'],
+    [btnActa, subtab === 'acta']
   ].forEach(([btn, activo]) => {
     if (!btn) return;
     btn.classList.toggle('btn-morado', activo);
     btn.classList.toggle('btn-gris', !activo);
   });
 
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+
   if (subtab === 'cierre') {
     const inpHora = document.getElementById('pl-cie-hora');
     if (inpHora && !inpHora.value) {
-      inpHora.value = new Date().toLocaleTimeString('es-MX', {
+      inpHora.value = casillaActiva?.hora_cierre || new Date().toLocaleTimeString('es-MX', {
         hour: '2-digit',
         minute: '2-digit',
         hour12: false
       });
+    }
+    const inpIni = document.getElementById('pl-cie-folio-sobrante-ini');
+    const inpFin = document.getElementById('pl-cie-folio-sobrante-fin');
+    const inpSob = document.getElementById('pl-cie-boletas-sobrantes');
+
+    if (inpIni && !inpIni.value && casillaActiva?.folio_sobrantes_inicio) {
+      inpIni.value = casillaActiva.folio_sobrantes_inicio;
+    }
+    if (inpFin && !inpFin.value && casillaActiva?.folio_sobrantes_fin) {
+      inpFin.value = casillaActiva.folio_sobrantes_fin;
+    }
+    if (inpSob && (!inpSob.value || Number(inpSob.value) === 0) && Number(casillaActiva?.boletas_sobrantes_cierre) > 0) {
+      inpSob.value = String(casillaActiva.boletas_sobrantes_cierre);
+    }
+    if (casillaActiva?.checklist_cierre) {
+      cargarChecklistCierreEnDOM(casillaActiva.checklist_cierre);
+    } else {
+      actualizarProgresoChecklistCierre();
+    }
+    actualizarResumenCuadreCierre();
+  }
+
+  if (subtab === 'acta') {
+    const inpActSob = document.getElementById('pl-act-sobrantes');
+    if (inpActSob && (!inpActSob.value || Number(inpActSob.value) === 0) && Number(casillaActiva?.boletas_sobrantes_cierre) > 0) {
+      inpActSob.value = String(casillaActiva.boletas_sobrantes_cierre);
     }
     actualizarComparativaCierreOperador();
   }
@@ -519,15 +726,28 @@ function actualizarComparativaCierreOperador() {
   const secNorm = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
   const casTipo = String(casillaActiva?.tipo || '').trim().toUpperCase();
   const votosPropios = Math.max(0, Number(document.getElementById('pl-act-propios')?.value) || 0);
+  const votosOponentes = Math.max(0, Number(document.getElementById('pl-act-oponentes')?.value) || 0);
+  const votosNulos = Math.max(0, Number(document.getElementById('pl-act-nulos')?.value) || 0);
+  const sobrantesActa = Math.max(0, Number(document.getElementById('pl-act-sobrantes')?.value) || 0);
+  const totalEmitidos = votosPropios + votosOponentes + votosNulos;
+  const totalBoletasCuadre = totalEmitidos + sobrantesActa;
+
   const confirmados = obtenerConfirmadosPaseListaPorSeccion(secNorm, casTipo);
   const dif = votosPropios - confirmados;
   const textoDif = dif > 0 ? `+${dif}` : `${dif}`;
+  const ln = Number(casillaActiva?.lista_nominal) || 0;
 
   box.innerHTML = `
-    <strong>Comparativa · Sección ${secNorm || '----'}${casTipo ? ` (${casTipo})` : ''}:</strong>
-    Votos Propios en Acta: <strong>${votosPropios}</strong> ·
-    Confirmados en Pase de Lista: <strong>${confirmados}</strong> ·
-    Diferencia (Δ): <strong style="color:${dif >= 0 ? '#15803d' : '#b45309'};">${textoDif}</strong>
+    <div>
+      <strong>Comparativa · Sección ${secNorm || '----'}${casTipo ? ` (${casTipo})` : ''}:</strong>
+      Votos Propios en Acta: <strong>${votosPropios}</strong> ·
+      Confirmados en Pase de Lista: <strong>${confirmados}</strong> ·
+      Diferencia (Δ): <strong style="color:${dif >= 0 ? '#15803d' : '#b45309'};">${textoDif}</strong>
+    </div>
+    <div style="margin-top:4px; font-size:0.82rem; color:#4b5563;">
+      Total votos emitidos: <strong>${totalEmitidos}</strong> ·
+      Emitidos + Sobrantes (${sobrantesActa}): <strong>${totalBoletasCuadre}</strong>${ln > 0 ? ` · Lista Nominal: <strong>${ln}</strong>` : ''}
+    </div>
   `;
 }
 
@@ -553,7 +773,7 @@ async function guardarIncidenciaDesdeOperador(e) {
     descripcion,
     escrito_protesta: Boolean(document.getElementById('pl-inc-protesta')?.checked),
     estado: 'ABIERTA',
-    reportado_por: usuarioActual?.usuario || 'pase_lista',
+    reportado_por: usuarioActual?.usuario || 'rc',
     evidencia_foto: evObj?.foto || '',
     evidencia_nombre: evObj?.nombre || ''
   };
@@ -598,7 +818,8 @@ async function guardarIncidenciaDesdeOperador(e) {
   }
 }
 
-async function guardarCierreYActaOperador(e) {
+// --- GUARDADO SEPARADO 1: CIERRE DE CASILLA, CANCELACIÓN DE BOLETAS Y CHECKLIST ---
+async function guardarCierreCasillaOperador(e) {
   e.preventDefault();
   const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
   const seccion = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
@@ -608,6 +829,127 @@ async function guardarCierreYActaOperador(e) {
 
   if (!seccion || seccion.length !== 4) {
     mostrarEstadoJornada('pl-cie-estado', 'No se encontró una sección válida para cerrar.', 'alerta');
+    return;
+  }
+
+  const folioIni = String(document.getElementById('pl-cie-folio-sobrante-ini')?.value || '').trim().toUpperCase();
+  const folioFin = String(document.getElementById('pl-cie-folio-sobrante-fin')?.value || '').trim().toUpperCase();
+  const nIni = extraerNumeroFolio(folioIni);
+  const nFin = extraerNumeroFolio(folioFin);
+
+  if (nIni !== null && nFin !== null && nFin < nIni) {
+    mostrarEstadoJornada('pl-cie-estado', 'El folio sobrante final no puede ser menor al folio inicial.', 'alerta');
+    return;
+  }
+
+  const rawSobrantes = String(document.getElementById('pl-cie-boletas-sobrantes')?.value ?? '').trim();
+  const boletasSobrantes = rawSobrantes === '' ? 0 : Math.max(0, Number(rawSobrantes) || 0);
+  const checklistObj = obtenerChecklistCierreDesdeDOM();
+  const evCancelacion = obtenerEvidenciaAdjunta('cancelacion_pl');
+
+  const payloadCasilla = {
+    seccion,
+    tipo: casillaTipo,
+    estado: 'CERRADA',
+    hora_cierre: horaCierre,
+    ubicacion: casillaActiva?.ubicacion || '',
+    lista_nominal: casillaActiva?.lista_nominal || 0,
+    folio_boletas_apertura: casillaActiva?.folio_boletas_apertura || '',
+    actas_entregadas: casillaActiva?.actas_entregadas ?? '',
+    folio_sobrantes_inicio: folioIni,
+    folio_sobrantes_fin: folioFin,
+    boletas_sobrantes_cierre: boletasSobrantes,
+    checklist_cierre: checklistObj,
+    rc_nombre: casillaActiva?.rc_nombre || '',
+    rg_nombre: casillaActiva?.rg_nombre || '',
+    hora_instalacion: casillaActiva?.hora_instalacion || '',
+    evidencia_cancelacion_foto: evCancelacion?.foto || '',
+    evidencia_cancelacion_nombre: evCancelacion?.nombre || ''
+  };
+
+  const datosCasillaActualizada = {
+    ...(casillaActiva || {}),
+    seccion,
+    tipo: casillaTipo,
+    estado: 'CERRADA',
+    hora_cierre: horaCierre,
+    folio_sobrantes_inicio: folioIni,
+    folio_sobrantes_fin: folioFin,
+    boletas_sobrantes_cierre: boletasSobrantes,
+    checklist_cierre: checklistObj
+  };
+
+  try {
+    const res = await fetch('/api/jornada/casillas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payloadCasilla)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      mostrarEstadoJornada('pl-cie-estado', data.error || 'No se pudo guardar el cierre de casilla.', 'error');
+      return;
+    }
+
+    await limpiarFotoEvidencia('cancelacion_pl');
+    if (typeof guardarCasillaActivaOperador === 'function') {
+      guardarCasillaActivaOperador(datosCasillaActualizada);
+      if (typeof refrescarFlujoOperadorCasilla === 'function') {
+        refrescarFlujoOperadorCasilla('cierre');
+      }
+    }
+    cambiarSubtabOperadorCasilla('cierre');
+    actualizarResumenCuadreCierre();
+
+    const hechos = contarChecklistCierreCompletado(checklistObj);
+    mostrarEstadoJornada(
+      'pl-cie-estado',
+      `✓ Cierre guardado (${horaCierre}) · Sobrantes: ${folioIni || '-'} al ${folioFin || '-'} (${boletasSobrantes}) · Checklist ${hechos}/6. Ya puedes pasar a "📊 Acta Final".`,
+      'ok'
+    );
+    await cargarJornadaElectoral();
+  } catch (err) {
+    if (esErrorDeRed(err)) {
+      encolarAccionOffline({
+        tipo: 'je_casilla_nueva',
+        url: '/api/jornada/casillas',
+        method: 'POST',
+        body: payloadCasilla
+      });
+
+      await limpiarFotoEvidencia('cancelacion_pl');
+      if (typeof guardarCasillaActivaOperador === 'function') {
+        guardarCasillaActivaOperador(datosCasillaActualizada);
+        if (typeof refrescarFlujoOperadorCasilla === 'function') {
+          refrescarFlujoOperadorCasilla('cierre');
+        }
+      }
+      cambiarSubtabOperadorCasilla('cierre');
+      cacheJornadaCasillas = aplicarColaOfflineCasillas(leerCacheLocalDatos(CLAVE_CACHE_JE_CASILLAS));
+      actualizarKPIsJornada();
+      renderizarCasillasJornada();
+      actualizarResumenCuadreCierre();
+
+      mostrarEstadoJornada(
+        'pl-cie-estado',
+        `📡 Sin internet: cierre, folios sobrantes y foto de cancelación guardados en IndexedDB para sincronizar.`,
+        'alerta'
+      );
+    } else {
+      mostrarEstadoJornada('pl-cie-estado', 'Error de conexión al guardar el cierre de casilla.', 'error');
+    }
+  }
+}
+
+// --- GUARDADO SEPARADO 2: CAPTURA DE ACTA FINAL (ESCRUTINIO Y CÓMPUTO) ---
+async function guardarActaFinalOperador(e) {
+  e.preventDefault();
+  const casillaActiva = typeof leerCasillaActivaOperador === 'function' ? leerCasillaActivaOperador() : null;
+  const seccion = normalizarSeccionJE(casillaActiva?.seccion || usuarioActual?.seccion_asignada || '');
+  const casillaTipo = String(casillaActiva?.tipo || 'B1').trim().toUpperCase();
+
+  if (!seccion || seccion.length !== 4) {
+    mostrarEstadoJornada('pl-act-estado', 'No se encontró una sección válida para registrar el acta.', 'alerta');
     return;
   }
 
@@ -623,60 +965,29 @@ async function guardarCierreYActaOperador(e) {
     votos_nulos: Math.max(0, Number(document.getElementById('pl-act-nulos')?.value) || 0),
     boletas_sobrantes: Math.max(0, Number(document.getElementById('pl-act-sobrantes')?.value) || 0),
     validada: false,
-    capturado_por: usuarioActual?.usuario || 'pase_lista',
+    capturado_por: usuarioActual?.usuario || 'rc',
     evidencia_foto: evObj?.foto || '',
     evidencia_nombre: evObj?.nombre || ''
   };
 
-  const payloadCasilla = {
-    seccion,
-    tipo: casillaTipo,
-    estado: 'CERRADA',
-    hora_cierre: horaCierre,
-    ubicacion: casillaActiva?.ubicacion || '',
-    lista_nominal: casillaActiva?.lista_nominal || 0,
-    folio_boletas_apertura: casillaActiva?.folio_boletas_apertura || '',
-    actas_entregadas: casillaActiva?.actas_entregadas ?? '',
-    rc_nombre: casillaActiva?.rc_nombre || '',
-    rg_nombre: casillaActiva?.rg_nombre || '',
-    hora_instalacion: casillaActiva?.hora_instalacion || ''
-  };
-
   try {
-    const [resActa, resCas] = await Promise.all([
-      fetch('/api/jornada/actas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payloadActa)
-      }),
-      fetch('/api/jornada/casillas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payloadCasilla)
-      })
-    ]);
+    const resActa = await fetch('/api/jornada/actas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payloadActa)
+    });
+    const data = await resActa.json().catch(() => ({}));
 
-    if (!resActa.ok || !resCas.ok) {
-      mostrarEstadoJornada('pl-cie-estado', 'No se pudo guardar el cierre o el acta final.', 'error');
+    if (!resActa.ok) {
+      mostrarEstadoJornada('pl-act-estado', data.error || 'No se pudo guardar el acta final.', 'error');
       return;
     }
 
     await limpiarFotoEvidencia('acta_pl');
-    if (typeof guardarCasillaActivaOperador === 'function') {
-      guardarCasillaActivaOperador({
-        ...(casillaActiva || {}),
-        seccion,
-        tipo: casillaTipo,
-        estado: 'CERRADA',
-        hora_cierre: horaCierre
-      });
-      if (typeof refrescarFlujoOperadorCasilla === 'function') refrescarFlujoOperadorCasilla();
-    }
-
     actualizarComparativaCierreOperador();
     mostrarEstadoJornada(
-      'pl-cie-estado',
-      `✓ Casilla ${seccion} (${casillaTipo}) marcada como CERRADA (${horaCierre}) y acta guardada.`,
+      'pl-act-estado',
+      `✓ Acta ${payloadActa.eleccion} de Sección ${seccion} (${casillaTipo}) guardada correctamente.`,
       'ok'
     );
     await cargarJornadaElectoral();
@@ -688,39 +999,20 @@ async function guardarCierreYActaOperador(e) {
         method: 'POST',
         body: payloadActa
       });
-      encolarAccionOffline({
-        tipo: 'je_casilla_nueva',
-        url: '/api/jornada/casillas',
-        method: 'POST',
-        body: payloadCasilla
-      });
 
       await limpiarFotoEvidencia('acta_pl');
-      if (typeof guardarCasillaActivaOperador === 'function') {
-        guardarCasillaActivaOperador({
-          ...(casillaActiva || {}),
-          seccion,
-          tipo: casillaTipo,
-          estado: 'CERRADA',
-          hora_cierre: horaCierre
-        });
-        if (typeof refrescarFlujoOperadorCasilla === 'function') refrescarFlujoOperadorCasilla();
-      }
-
       cacheJornadaActas = aplicarColaOfflineActas(leerCacheLocalDatos(CLAVE_CACHE_JE_ACTAS));
-      cacheJornadaCasillas = aplicarColaOfflineCasillas(leerCacheLocalDatos(CLAVE_CACHE_JE_CASILLAS));
       actualizarKPIsJornada();
       renderizarActasJornada();
-      renderizarCasillasJornada();
       actualizarComparativaCierreOperador();
 
       mostrarEstadoJornada(
-        'pl-cie-estado',
-        `📡 Sin internet: cierre, acta y foto guardados en IndexedDB para sincronizar.`,
+        'pl-act-estado',
+        `📡 Sin internet: acta ${payloadActa.eleccion} y foto guardadas en IndexedDB para sincronizar.`,
         'alerta'
       );
     } else {
-      mostrarEstadoJornada('pl-cie-estado', 'Error de conexión al guardar cierre y acta.', 'error');
+      mostrarEstadoJornada('pl-act-estado', 'Error de conexión al guardar el acta final.', 'error');
     }
   }
 }
@@ -802,11 +1094,21 @@ function aplicarColaOfflineCasillas(listaServidor) {
       const sec = normalizarSeccionJE(accion.body?.seccion);
       const tipo = String(accion.body?.tipo || 'B1').toUpperCase();
       const idxExist = base.findIndex(c => normalizarSeccionJE(c.seccion) === sec && String(c.tipo).toUpperCase() === tipo);
+      const previo = idxExist !== -1 ? base[idxExist] : {};
+      const body = accion.body || {};
+
       const nuevo = {
-        id: idxExist !== -1 ? base[idxExist].id : `offline_cas_${accion.uid || idx}`,
-        ...accion.body,
+        ...previo,
+        ...body,
+        id: idxExist !== -1 ? previo.id : `offline_cas_${accion.uid || idx}`,
         seccion: sec,
         tipo,
+        evidencia_foto: body.evidencia_foto || previo.evidencia_foto || '',
+        evidencia_nombre: body.evidencia_foto ? (body.evidencia_nombre || '') : (previo.evidencia_nombre || ''),
+        evidencia_cancelacion_foto: body.evidencia_cancelacion_foto || previo.evidencia_cancelacion_foto || '',
+        evidencia_cancelacion_nombre: body.evidencia_cancelacion_foto
+          ? (body.evidencia_cancelacion_nombre || '')
+          : (previo.evidencia_cancelacion_nombre || ''),
         _pendienteOffline: true
       };
       if (idxExist !== -1) base[idxExist] = nuevo;
@@ -970,7 +1272,9 @@ async function guardarCasillaJornada(e) {
   }
 
   const evObj = obtenerEvidenciaAdjunta('casilla_je');
+  const evCancelObj = obtenerEvidenciaAdjunta('cancelacion_je');
   const rawActas = String(document.getElementById('je-cas-actas')?.value ?? '').trim();
+  const rawSobrantes = String(document.getElementById('je-cas-sobrantes-cierre')?.value ?? '').trim();
 
   const payload = {
     seccion,
@@ -979,6 +1283,9 @@ async function guardarCasillaJornada(e) {
     lista_nominal: Number(document.getElementById('je-cas-lista')?.value) || 0,
     folio_boletas_apertura: String(document.getElementById('je-cas-folio-boletas')?.value || '').trim().toUpperCase(),
     actas_entregadas: rawActas === '' ? '' : Math.max(0, Number(rawActas) || 0),
+    folio_sobrantes_inicio: String(document.getElementById('je-cas-folio-sobrante-ini')?.value || '').trim().toUpperCase(),
+    folio_sobrantes_fin: String(document.getElementById('je-cas-folio-sobrante-fin')?.value || '').trim().toUpperCase(),
+    boletas_sobrantes_cierre: rawSobrantes === '' ? '' : Math.max(0, Number(rawSobrantes) || 0),
     rc_nombre: String(document.getElementById('je-cas-rc')?.value || '').trim().toUpperCase(),
     rg_nombre: String(document.getElementById('je-cas-rg')?.value || '').trim().toUpperCase(),
     hora_instalacion: String(document.getElementById('je-cas-hora-inst')?.value || '').trim(),
@@ -986,7 +1293,9 @@ async function guardarCasillaJornada(e) {
     ubicacion: String(document.getElementById('je-cas-ubicacion')?.value || '').trim().toUpperCase(),
     observaciones: String(document.getElementById('je-cas-obs')?.value || '').trim(),
     evidencia_foto: evObj?.foto || '',
-    evidencia_nombre: evObj?.nombre || ''
+    evidencia_nombre: evObj?.nombre || '',
+    evidencia_cancelacion_foto: evCancelObj?.foto || '',
+    evidencia_cancelacion_nombre: evCancelObj?.nombre || ''
   };
 
   try {
@@ -1003,6 +1312,7 @@ async function guardarCasillaJornada(e) {
 
     document.getElementById('form-je-casilla').reset();
     await limpiarFotoEvidencia('casilla_je');
+    await limpiarFotoEvidencia('cancelacion_je');
     mostrarEstadoJornada('je-estado-casilla', `✓ Casilla ${payload.seccion} (${payload.tipo}) guardada.`, 'ok');
     await cargarJornadaElectoral();
   } catch (err) {
@@ -1015,6 +1325,7 @@ async function guardarCasillaJornada(e) {
       });
       document.getElementById('form-je-casilla').reset();
       await limpiarFotoEvidencia('casilla_je');
+      await limpiarFotoEvidencia('cancelacion_je');
       cacheJornadaCasillas = aplicarColaOfflineCasillas(leerCacheLocalDatos(CLAVE_CACHE_JE_CASILLAS));
       actualizarKPIsJornada();
       renderizarCasillasJornada();
@@ -1183,6 +1494,14 @@ function renderizarCasillasJornada() {
     const folioBoletas = c.folio_boletas_apertura ? c.folio_boletas_apertura : '-';
     const actasEntregadas = Number(c.actas_entregadas) || 0;
     const listaNominal = Number(c.lista_nominal) || 0;
+    const tieneSobrantesRango = Boolean(c.folio_sobrantes_inicio || c.folio_sobrantes_fin || Number(c.boletas_sobrantes_cierre) > 0);
+    const sobrantesHtml = tieneSobrantesRango
+      ? `<br><span style="color:#6b21a8;">Sobrantes: <strong>${c.folio_sobrantes_inicio || '-'}–${c.folio_sobrantes_fin || '-'}</strong> (${Number(c.boletas_sobrantes_cierre) || 0})</span>`
+      : '';
+    const checksHechos = contarChecklistCierreCompletado(c.checklist_cierre);
+    const checklistHtml = checksHechos > 0
+      ? `<br><span style="color:#15803d;">Checklist: <strong>${checksHechos}/6</strong></span>`
+      : '';
 
     return `
       <tr>
@@ -1195,7 +1514,7 @@ function renderizarCasillasJornada() {
         </td>
         <td style="font-size:0.82rem;">
           Folio: <strong>${folioBoletas}</strong><br>
-          Actas: <strong>${actasEntregadas}</strong>${listaNominal > 0 ? ` <span style="color:#6b7280;">(LN: ${listaNominal})</span>` : ''}
+          Actas: <strong>${actasEntregadas}</strong>${listaNominal > 0 ? ` <span style="color:#6b7280;">(LN: ${listaNominal})</span>` : ''}${sobrantesHtml}${checklistHtml}
         </td>
         <td style="font-size:0.82rem;">
           RC: ${c.rc_nombre || '-'}<br>

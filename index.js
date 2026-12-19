@@ -664,6 +664,10 @@ async function inicializarTablasJornada() {
       lista_nominal INTEGER DEFAULT 0,
       folio_boletas_apertura VARCHAR(160) DEFAULT '',
       actas_entregadas INTEGER DEFAULT 0,
+      folio_sobrantes_inicio VARCHAR(60) DEFAULT '',
+      folio_sobrantes_fin VARCHAR(60) DEFAULT '',
+      boletas_sobrantes_cierre INTEGER DEFAULT 0,
+      checklist_cierre TEXT DEFAULT '{}',
       rc_nombre VARCHAR(160) DEFAULT '',
       rg_nombre VARCHAR(160) DEFAULT '',
       estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
@@ -672,14 +676,22 @@ async function inicializarTablasJornada() {
       observaciones TEXT DEFAULT '',
       evidencia_foto TEXT DEFAULT '',
       evidencia_nombre VARCHAR(160) DEFAULT '',
+      evidencia_cancelacion_foto TEXT DEFAULT '',
+      evidencia_cancelacion_nombre VARCHAR(160) DEFAULT '',
       actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(seccion, tipo)
     );
 
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS folio_boletas_apertura VARCHAR(160) DEFAULT '';
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS actas_entregadas INTEGER DEFAULT 0;
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS folio_sobrantes_inicio VARCHAR(60) DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS folio_sobrantes_fin VARCHAR(60) DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS boletas_sobrantes_cierre INTEGER DEFAULT 0;
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS checklist_cierre TEXT DEFAULT '{}';
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_foto TEXT DEFAULT '';
     ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_nombre VARCHAR(160) DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_cancelacion_foto TEXT DEFAULT '';
+    ALTER TABLE jornada_casillas ADD COLUMN IF NOT EXISTS evidencia_cancelacion_nombre VARCHAR(160) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS jornada_incidencias (
       id SERIAL PRIMARY KEY,
@@ -2362,6 +2374,29 @@ app.post('/api/jornada/casillas', async (req, res) => {
       req.body.actas_entregadas !== null &&
       String(req.body.actas_entregadas).trim() !== '';
     const actas_entregadas = tieneActasValor ? Math.max(0, Number(req.body.actas_entregadas) || 0) : 0;
+
+    const folio_sobrantes_inicio = normalizarTexto(req.body.folio_sobrantes_inicio || '').slice(0, 60);
+    const folio_sobrantes_fin = normalizarTexto(req.body.folio_sobrantes_fin || '').slice(0, 60);
+    const tieneSobrantesValor = req.body.boletas_sobrantes_cierre !== undefined &&
+      req.body.boletas_sobrantes_cierre !== null &&
+      String(req.body.boletas_sobrantes_cierre).trim() !== '';
+    const boletas_sobrantes_cierre = tieneSobrantesValor ? Math.max(0, Number(req.body.boletas_sobrantes_cierre) || 0) : 0;
+
+    let tieneChecklistValor = false;
+    let checklist_cierre = '{}';
+    if (req.body.checklist_cierre !== undefined && req.body.checklist_cierre !== null) {
+      if (typeof req.body.checklist_cierre === 'string') {
+        const trimmed = req.body.checklist_cierre.trim();
+        if (trimmed) {
+          checklist_cierre = trimmed;
+          tieneChecklistValor = true;
+        }
+      } else if (typeof req.body.checklist_cierre === 'object') {
+        checklist_cierre = JSON.stringify(req.body.checklist_cierre);
+        tieneChecklistValor = true;
+      }
+    }
+
     const rc_nombre = normalizarTexto(req.body.rc_nombre || '');
     const rg_nombre = normalizarTexto(req.body.rg_nombre || '');
     const estado = ['PENDIENTE', 'INSTALADA', 'CERRADA'].includes(normalizarTexto(req.body.estado))
@@ -2372,6 +2407,8 @@ app.post('/api/jornada/casillas', async (req, res) => {
     const observaciones = String(req.body.observaciones || '').trim();
     const evidencia_foto = normalizarEvidenciaFoto(req.body.evidencia_foto || '');
     const evidencia_nombre = String(req.body.evidencia_nombre || '').trim().slice(0, 150);
+    const evidencia_cancelacion_foto = normalizarEvidenciaFoto(req.body.evidencia_cancelacion_foto || '');
+    const evidencia_cancelacion_nombre = String(req.body.evidencia_cancelacion_nombre || '').trim().slice(0, 150);
 
     if (!seccion || !SECCIONES_CUNDUACAN.has(seccion)) {
       return res.status(400).json({ error: 'Indica una sección electoral válida de Cunduacán.' });
@@ -2379,13 +2416,20 @@ app.post('/api/jornada/casillas', async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO jornada_casillas
-        (seccion, tipo, ubicacion, lista_nominal, folio_boletas_apertura, actas_entregadas, rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones, evidencia_foto, evidencia_nombre, actualizado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP)
+        (seccion, tipo, ubicacion, lista_nominal, folio_boletas_apertura, actas_entregadas,
+         folio_sobrantes_inicio, folio_sobrantes_fin, boletas_sobrantes_cierre, checklist_cierre,
+         rc_nombre, rg_nombre, estado, hora_instalacion, hora_cierre, observaciones,
+         evidencia_foto, evidencia_nombre, evidencia_cancelacion_foto, evidencia_cancelacion_nombre, actualizado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, CURRENT_TIMESTAMP)
        ON CONFLICT (seccion, tipo) DO UPDATE SET
          ubicacion = CASE WHEN EXCLUDED.ubicacion <> '' THEN EXCLUDED.ubicacion ELSE jornada_casillas.ubicacion END,
          lista_nominal = CASE WHEN EXCLUDED.lista_nominal > 0 THEN EXCLUDED.lista_nominal ELSE jornada_casillas.lista_nominal END,
          folio_boletas_apertura = CASE WHEN EXCLUDED.folio_boletas_apertura <> '' THEN EXCLUDED.folio_boletas_apertura ELSE jornada_casillas.folio_boletas_apertura END,
-         actas_entregadas = CASE WHEN $15 = TRUE THEN EXCLUDED.actas_entregadas ELSE jornada_casillas.actas_entregadas END,
+         actas_entregadas = CASE WHEN $21 = TRUE THEN EXCLUDED.actas_entregadas ELSE jornada_casillas.actas_entregadas END,
+         folio_sobrantes_inicio = CASE WHEN EXCLUDED.folio_sobrantes_inicio <> '' THEN EXCLUDED.folio_sobrantes_inicio ELSE jornada_casillas.folio_sobrantes_inicio END,
+         folio_sobrantes_fin = CASE WHEN EXCLUDED.folio_sobrantes_fin <> '' THEN EXCLUDED.folio_sobrantes_fin ELSE jornada_casillas.folio_sobrantes_fin END,
+         boletas_sobrantes_cierre = CASE WHEN $22 = TRUE THEN EXCLUDED.boletas_sobrantes_cierre ELSE jornada_casillas.boletas_sobrantes_cierre END,
+         checklist_cierre = CASE WHEN $23 = TRUE THEN EXCLUDED.checklist_cierre ELSE jornada_casillas.checklist_cierre END,
          rc_nombre = CASE WHEN EXCLUDED.rc_nombre <> '' THEN EXCLUDED.rc_nombre ELSE jornada_casillas.rc_nombre END,
          rg_nombre = CASE WHEN EXCLUDED.rg_nombre <> '' THEN EXCLUDED.rg_nombre ELSE jornada_casillas.rg_nombre END,
          estado = EXCLUDED.estado,
@@ -2394,6 +2438,8 @@ app.post('/api/jornada/casillas', async (req, res) => {
          observaciones = CASE WHEN EXCLUDED.observaciones <> '' THEN EXCLUDED.observaciones ELSE jornada_casillas.observaciones END,
          evidencia_foto = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_foto ELSE jornada_casillas.evidencia_foto END,
          evidencia_nombre = CASE WHEN EXCLUDED.evidencia_foto <> '' THEN EXCLUDED.evidencia_nombre ELSE jornada_casillas.evidencia_nombre END,
+         evidencia_cancelacion_foto = CASE WHEN EXCLUDED.evidencia_cancelacion_foto <> '' THEN EXCLUDED.evidencia_cancelacion_foto ELSE jornada_casillas.evidencia_cancelacion_foto END,
+         evidencia_cancelacion_nombre = CASE WHEN EXCLUDED.evidencia_cancelacion_foto <> '' THEN EXCLUDED.evidencia_cancelacion_nombre ELSE jornada_casillas.evidencia_cancelacion_nombre END,
          actualizado_en = CURRENT_TIMESTAMP
        RETURNING *`,
       [
@@ -2403,6 +2449,10 @@ app.post('/api/jornada/casillas', async (req, res) => {
         lista_nominal,
         folio_boletas_apertura,
         actas_entregadas,
+        folio_sobrantes_inicio,
+        folio_sobrantes_fin,
+        boletas_sobrantes_cierre,
+        checklist_cierre,
         rc_nombre,
         rg_nombre,
         estado,
@@ -2411,7 +2461,11 @@ app.post('/api/jornada/casillas', async (req, res) => {
         observaciones,
         evidencia_foto,
         evidencia_nombre,
-        tieneActasValor
+        evidencia_cancelacion_foto,
+        evidencia_cancelacion_nombre,
+        tieneActasValor,
+        tieneSobrantesValor,
+        tieneChecklistValor
       ]
     );
 

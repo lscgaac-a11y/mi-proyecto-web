@@ -1,5 +1,5 @@
 // ==========================================
-// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE, APERTURA Y FILTRO APELLIDO)
+// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE, APERTURA, CIERRE SEPARADO Y FILTRO APELLIDO)
 // ==========================================
 const CLAVE_CASILLA_OPERADOR_PREFIX = 'territorial_casilla_operador_v1_';
 let rangoApellidoPaseLista = 'ALL';
@@ -231,6 +231,10 @@ async function sincronizarAperturaCasillaConServidor() {
         lista_nominal: Number(encontrada.lista_nominal) || 0,
         folio_boletas_apertura: encontrada.folio_boletas_apertura || '',
         actas_entregadas: Number(encontrada.actas_entregadas) || 0,
+        folio_sobrantes_inicio: encontrada.folio_sobrantes_inicio || '',
+        folio_sobrantes_fin: encontrada.folio_sobrantes_fin || '',
+        boletas_sobrantes_cierre: Number(encontrada.boletas_sobrantes_cierre) || 0,
+        checklist_cierre: encontrada.checklist_cierre || '{}',
         rc_nombre: encontrada.rc_nombre || '',
         rg_nombre: encontrada.rg_nombre || ''
       });
@@ -256,7 +260,7 @@ function enlazarFormularioAperturaPL() {
   form.addEventListener('submit', guardarAperturaCasillaOperador);
 }
 
-function refrescarFlujoOperadorCasilla() {
+function refrescarFlujoOperadorCasilla(subtabDestino = 'lista') {
   enlazarFormularioAperturaPL();
 
   const cardApertura = document.getElementById('card-apertura-casilla-pl');
@@ -264,6 +268,7 @@ function refrescarFlujoOperadorCasilla() {
   const bloqueLista = document.getElementById('pl-bloque-operativo');
   const bloqueInc = document.getElementById('pl-bloque-incidencia');
   const bloqueCierre = document.getElementById('pl-bloque-cierre');
+  const bloqueActa = document.getElementById('pl-bloque-acta');
 
   if (!esPaseLista()) {
     if (cardApertura) cardApertura.classList.add('oculto');
@@ -274,6 +279,7 @@ function refrescarFlujoOperadorCasilla() {
     }
     if (bloqueInc) bloqueInc.classList.add('oculto');
     if (bloqueCierre) bloqueCierre.classList.add('oculto');
+    if (bloqueActa) bloqueActa.classList.add('oculto');
     return;
   }
 
@@ -294,6 +300,7 @@ function refrescarFlujoOperadorCasilla() {
     }
     if (bloqueInc) bloqueInc.classList.add('oculto');
     if (bloqueCierre) bloqueCierre.classList.add('oculto');
+    if (bloqueActa) bloqueActa.classList.add('oculto');
 
     const inputHora = document.getElementById('pl-ap-hora');
     if (inputHora && !inputHora.value) {
@@ -329,12 +336,15 @@ function refrescarFlujoOperadorCasilla() {
       const lnTxt = Number(casillaActiva.lista_nominal) > 0 ? ` / LN: ${casillaActiva.lista_nominal}` : '';
       partes.push(`Actas: ${casillaActiva.actas_entregadas}${lnTxt}`);
     }
+    if (casillaActiva.folio_sobrantes_inicio || casillaActiva.folio_sobrantes_fin) {
+      partes.push(`Sobrantes: ${casillaActiva.folio_sobrantes_inicio || '?'}–${casillaActiva.folio_sobrantes_fin || '?'}`);
+    }
     if (casillaActiva.ubicacion) partes.push(casillaActiva.ubicacion);
     detEl.textContent = partes.join(' · ');
   }
 
   if (typeof cambiarSubtabOperadorCasilla === 'function') {
-    cambiarSubtabOperadorCasilla('lista');
+    cambiarSubtabOperadorCasilla(subtabDestino || 'lista');
   } else if (bloqueLista) {
     bloqueLista.classList.remove('oculto');
     bloqueLista.style.display = '';
@@ -394,17 +404,22 @@ async function guardarAperturaCasillaOperador(e) {
       id: data.registro?.id || null,
       seccion,
       tipo,
-      estado: 'INSTALADA',
+      estado: data.registro?.estado || 'INSTALADA',
       hora_instalacion: horaInstalacion,
+      hora_cierre: data.registro?.hora_cierre || '',
       ubicacion,
       lista_nominal: payload.lista_nominal,
       folio_boletas_apertura: data.registro?.folio_boletas_apertura ?? folioBoletas,
       actas_entregadas: data.registro?.actas_entregadas ?? (actasEntregadas === '' ? 0 : actasEntregadas),
+      folio_sobrantes_inicio: data.registro?.folio_sobrantes_inicio || '',
+      folio_sobrantes_fin: data.registro?.folio_sobrantes_fin || '',
+      boletas_sobrantes_cierre: Number(data.registro?.boletas_sobrantes_cierre) || 0,
+      checklist_cierre: data.registro?.checklist_cierre || '{}',
       rc_nombre: payload.rc_nombre,
       rg_nombre: payload.rg_nombre
     });
 
-    refrescarFlujoOperadorCasilla();
+    refrescarFlujoOperadorCasilla('lista');
     renderizarPaseLista();
   } catch (err) {
     if (esErrorDeRed(err)) {
@@ -421,27 +436,24 @@ async function guardarAperturaCasillaOperador(e) {
         tipo,
         estado: 'INSTALADA',
         hora_instalacion: horaInstalacion,
+        hora_cierre: '',
         ubicacion,
         lista_nominal: payload.lista_nominal,
         folio_boletas_apertura: folioBoletas,
         actas_entregadas: actasEntregadas === '' ? 0 : actasEntregadas,
+        folio_sobrantes_inicio: '',
+        folio_sobrantes_fin: '',
+        boletas_sobrantes_cierre: 0,
+        checklist_cierre: '{}',
         rc_nombre: payload.rc_nombre,
         rg_nombre: payload.rg_nombre
       });
-      refrescarFlujoOperadorCasilla();
+      refrescarFlujoOperadorCasilla('lista');
       renderizarPaseLista();
     } else {
       mostrarEstadoAperturaPL('Error de conexión al registrar la apertura de casilla.', 'error');
     }
   }
-}
-
-function cambiarCasillaOperador() {
-  if (!esPaseLista()) return;
-  const ok = confirm('¿Deseas cambiar de casilla (por ejemplo, de B1 a C1 o corregir la apertura)?');
-  if (!ok) return;
-  limpiarCasillaActivaOperador();
-  refrescarFlujoOperadorCasilla();
 }
 
 async function cargarSimpatizantes() {

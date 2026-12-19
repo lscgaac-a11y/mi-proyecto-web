@@ -444,7 +444,7 @@
             <div>
               <h3 style="margin:0; color:var(--morado-oscuro);">🏛️ Paso 1: Apertura de Casilla Obligatoria</h3>
               <small id="pl-apertura-subtitulo" style="color:#6b7280; font-size:0.84rem;">
-                Completa la instalación de tu casilla para desbloquear la lista de votantes, incidencias y acta final.
+                Completa la instalación de tu casilla para desbloquear la lista de votantes, incidencias, cierre y acta final.
               </small>
             </div>
           </div>
@@ -512,7 +512,7 @@
           <div id="pl-ap-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS (PASE DE LISTA / INCIDENCIAS / CIERRE Y ACTA) -->
+        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS (SEPARANDO CIERRE DE ACTA FINAL, SIN CAMBIAR CASILLA) -->
         <div id="card-barra-casilla-activa" class="card oculto" style="border-left: 4px solid #15803d; margin-bottom:14px;">
           <div class="card-header-flex" style="margin-bottom:10px;">
             <div>
@@ -522,8 +522,8 @@
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button type="button" id="pl-subtab-lista" class="btn btn-sm btn-morado" onclick="cambiarSubtabOperadorCasilla('lista')">✅ Pase de Lista</button>
               <button type="button" id="pl-subtab-incidencia" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('incidencia')">🚨 Incidencias</button>
-              <button type="button" id="pl-subtab-cierre" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('cierre')">🔒 Cierre y Acta Final</button>
-              <button type="button" id="pl-btn-cambiar-casilla" class="btn btn-sm btn-gris" onclick="cambiarCasillaOperador()">Cambiar Casilla</button>
+              <button type="button" id="pl-subtab-cierre" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('cierre')">🔒 Cierre y Cancelación</button>
+              <button type="button" id="pl-subtab-acta" class="btn btn-sm btn-gris" onclick="cambiarSubtabOperadorCasilla('acta')">📊 Acta Final</button>
             </div>
           </div>
         </div>
@@ -671,14 +671,98 @@
           <div id="pl-inc-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BLOQUE DE CIERRE Y ACTA FINAL + COMPARATIVA CON PASE DE LISTA -->
-        <div id="pl-bloque-cierre" class="card oculto no-print" style="border-left: 4px solid var(--morado-principal);">
-          <h3>🔒 Cierre de Casilla y Captura de Acta Final</h3>
-          <form id="form-pl-cierre-acta" class="form-grid" autocomplete="off" onsubmit="guardarCierreYActaOperador(event)">
+        <!-- BLOQUE DE CIERRE DE CASILLA, CANCELACIÓN DE BOLETAS Y CHECKLIST OFICIAL (SEPARADO DEL ACTA FINAL) -->
+        <div id="pl-bloque-cierre" class="card oculto no-print" style="border-left: 4px solid #7c3aed;">
+          <h3 style="margin-bottom:4px;">🔒 Cierre de Casilla y Cancelación de Boletas Sobrantes</h3>
+          <p style="font-size:0.84rem; color:#6b7280; margin-bottom:12px;">
+            Al terminar de votar la última persona formada a las 18:00 hrs, registra el cierre, anota el rango de boletas sobrantes inutilizadas con dos rayas diagonales y sube su evidencia fotográfica antes de pasar a la pestaña <strong>📊 Acta Final</strong>.
+          </p>
+
+          <form id="form-pl-cierre-casilla" class="form-grid" autocomplete="off" onsubmit="guardarCierreCasillaOperador(event)">
             <div class="campo">
-              <label for="pl-cie-hora">Hora de Cierre</label>
-              <input type="text" id="pl-cie-hora" autocomplete="off" placeholder="18:05" />
+              <label for="pl-cie-hora">Hora Exacta de Cierre *</label>
+              <input type="text" id="pl-cie-hora" required autocomplete="off" placeholder="18:05" />
             </div>
+            <div class="campo">
+              <label for="pl-cie-folio-sobrante-ini">Folio Sobrante Inicial (Del) *</label>
+              <input type="text" id="pl-cie-folio-sobrante-ini" autocomplete="off" placeholder="Ej. 0421" oninput="actualizarCalculoSobrantesCierre()" />
+            </div>
+            <div class="campo">
+              <label for="pl-cie-folio-sobrante-fin">Folio Sobrante Final (Al) *</label>
+              <input type="text" id="pl-cie-folio-sobrante-fin" autocomplete="off" placeholder="Ej. 0650" oninput="actualizarCalculoSobrantesCierre()" />
+            </div>
+            <div class="campo">
+              <label for="pl-cie-boletas-sobrantes">Total de Boletas Sobrantes Canceladas</label>
+              <input type="number" id="pl-cie-boletas-sobrantes" min="0" value="0" oninput="actualizarResumenCuadreCierre()" />
+            </div>
+
+            <div class="campo campo-completo">
+              <div id="pl-cuadre-boletas-box" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:11px 12px; font-size:0.86rem; color:var(--morado-oscuro);">
+                <strong>Referencia de Apertura:</strong> Captura el rango de folios sobrantes para validar el conteo de boletas canceladas.
+              </div>
+            </div>
+
+            <div class="campo campo-completo">
+              <label for="pl-cie-foto-cancelacion">📷 Foto de Evidencia (Cancelación de Boletas Sobrantes con 2 Rayas Diagonales)</label>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <input type="file" id="pl-cie-foto-cancelacion" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'cancelacion_pl')" />
+                <button type="button" id="btn-limpiar-foto-cancelacion_pl" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('cancelacion_pl')">✕ Quitar foto</button>
+              </div>
+              <span id="estado-foto-cancelacion_pl" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta (recomendado fotografiar los bloques cancelados mostrando folios)</span>
+              <img id="preview-foto-cancelacion_pl" class="oculto" alt="Vista previa cancelación boletas" style="max-height:150px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+            </div>
+
+            <div class="campo campo-completo">
+              <div style="background:#f9fafb; border:1px solid #e5e7eb; border-radius:10px; padding:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                  <strong style="color:var(--morado-oscuro); font-size:0.9rem;">📋 Checklist de Cierre y Clausura de Casilla</strong>
+                  <span id="pl-checklist-progreso" class="badge badge-morado">0 / 6 verificados</span>
+                </div>
+                <div style="display:grid; gap:8px; font-size:0.86rem; color:#1f2937;">
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-cierre-votacion" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>1. Cierre formal:</strong> Votó el último ciudadano formado a las 18:00 hrs y se anotó la hora de cierre en el Acta de Jornada.</span>
+                  </label>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-cancelacion-sobrantes" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>2. Cancelación previa de sobrantes:</strong> Se trazaron dos rayas diagonales con tinta negra a cada boleta no usada antes de abrir urnas.</span>
+                  </label>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-cuadre-boletas" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>3. Cuadre aritmético:</strong> Se contrastó Lista Nominal (marcas VOTÓ) contra boletas sacadas de urnas + sobrantes canceladas.</span>
+                  </label>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-copia-actas" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>4. Copia legible recibida:</strong> El RC recibió copia legible de las actas (firmadas o firmadas bajo protesta).</span>
+                  </label>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-sabana-publicada" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>5. Sábana publicada:</strong> El Cartel de Resultados se fijó en un lugar visible en el exterior de la casilla.</span>
+                  </label>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:normal;">
+                    <input type="checkbox" id="pl-chk-paquete-sellado" onchange="actualizarProgresoChecklistCierre()" style="width:18px; height:18px; margin-top:2px;" />
+                    <span><strong>6. Paquete sellado y firmado:</strong> Se selló el paquete electoral y los representantes firmaron sobre las cintas de seguridad.</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="campo-acciones">
+              <button type="submit" class="btn btn-morado">✓ Guardar Cierre y Cancelación de Boletas</button>
+              <button type="button" class="btn btn-verde" onclick="cambiarSubtabOperadorCasilla('acta')">Ir a Capturar Acta Final →</button>
+            </div>
+          </form>
+          <div id="pl-cie-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+        </div>
+
+        <!-- BLOQUE SEPARADO: CAPTURA DE ACTA FINAL Y COMPARATIVA CON PASE DE LISTA -->
+        <div id="pl-bloque-acta" class="card oculto no-print" style="border-left: 4px solid #15803d;">
+          <h3 style="margin-bottom:4px;">📊 Captura de Acta Final (Escrutinio y Cómputo)</h3>
+          <p style="font-size:0.84rem; color:#6b7280; margin-bottom:12px;">
+            Captura los resultados definitivos asentados en el Acta de Escrutinio y Cómputo por elección y adjunta la foto del acta o sábana publicada.
+          </p>
+
+          <form id="form-pl-acta-final" class="form-grid" autocomplete="off" onsubmit="guardarActaFinalOperador(event)">
             <div class="campo">
               <label for="pl-act-eleccion">Elección</label>
               <select id="pl-act-eleccion">
@@ -698,15 +782,15 @@
             </div>
             <div class="campo">
               <label for="pl-act-oponentes">Votos Oponentes (Suma) *</label>
-              <input type="number" id="pl-act-oponentes" min="0" value="0" required />
+              <input type="number" id="pl-act-oponentes" min="0" value="0" required oninput="actualizarComparativaCierreOperador()" />
             </div>
             <div class="campo">
               <label for="pl-act-nulos">Votos Nulos *</label>
-              <input type="number" id="pl-act-nulos" min="0" value="0" required />
+              <input type="number" id="pl-act-nulos" min="0" value="0" required oninput="actualizarComparativaCierreOperador()" />
             </div>
             <div class="campo">
-              <label for="pl-act-sobrantes">Boletas Sobrantes</label>
-              <input type="number" id="pl-act-sobrantes" min="0" value="0" />
+              <label for="pl-act-sobrantes">Boletas Sobrantes (en Acta)</label>
+              <input type="number" id="pl-act-sobrantes" min="0" value="0" oninput="actualizarComparativaCierreOperador()" />
             </div>
             <div class="campo campo-completo">
               <label for="pl-act-foto">📷 Foto de Evidencia (Acta de Escrutinio y Cómputo / Sábana)</label>
@@ -723,10 +807,10 @@
               </div>
             </div>
             <div class="campo-acciones">
-              <button type="submit" class="btn btn-verde">✓ Cerrar Casilla y Guardar Acta</button>
+              <button type="submit" class="btn btn-verde">📊 Guardar Acta Final</button>
             </div>
           </form>
-          <div id="pl-cie-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          <div id="pl-act-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
       </section>
 
@@ -1266,6 +1350,18 @@
                 <input type="number" id="je-cas-actas" min="0" placeholder="Puede ser menor a Lista Nominal" />
               </div>
               <div class="campo">
+                <label for="je-cas-folio-sobrante-ini">Folio Sobrante Inicial (Cierre)</label>
+                <input type="text" id="je-cas-folio-sobrante-ini" autocomplete="off" placeholder="Ej. 0421" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-folio-sobrante-fin">Folio Sobrante Final (Cierre)</label>
+                <input type="text" id="je-cas-folio-sobrante-fin" autocomplete="off" placeholder="Ej. 0650" />
+              </div>
+              <div class="campo">
+                <label for="je-cas-sobrantes-cierre">Boletas Sobrantes Canceladas</label>
+                <input type="number" id="je-cas-sobrantes-cierre" min="0" placeholder="Ej. 230" />
+              </div>
+              <div class="campo">
                 <label for="je-cas-rc">Representante de Casilla (RC)</label>
                 <input type="text" id="je-cas-rc" autocomplete="off" placeholder="NOMBRE DEL RC" />
               </div>
@@ -1297,6 +1393,15 @@
                 </div>
                 <span id="estado-foto-casilla_je" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
                 <img id="preview-foto-casilla_je" class="oculto" alt="Vista previa casilla" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
+              </div>
+              <div class="campo campo-completo">
+                <label for="je-cas-foto-cancelacion">📷 Foto de Evidencia (Cancelación de Boletas Sobrantes)</label>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <input type="file" id="je-cas-foto-cancelacion" accept="image/*" capture="environment" onchange="procesarFotoEvidenciaInput(event, 'cancelacion_je')" />
+                  <button type="button" id="btn-limpiar-foto-cancelacion_je" class="btn btn-sm btn-gris oculto" onclick="limpiarFotoEvidencia('cancelacion_je')">✕ Quitar foto</button>
+                </div>
+                <span id="estado-foto-cancelacion_je" style="font-size:0.8rem; color:#6b7280; margin-top:4px; display:block;">Sin foto adjunta</span>
+                <img id="preview-foto-cancelacion_je" class="oculto" alt="Vista previa cancelación boletas" style="max-height:140px; border-radius:8px; margin-top:6px; border:1px solid #d1d5db;" />
               </div>
               <div class="campo-acciones">
                 <button type="submit" class="btn btn-morado">💾 Guardar Casilla</button>
