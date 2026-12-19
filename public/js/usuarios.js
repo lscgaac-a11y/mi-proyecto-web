@@ -1,5 +1,5 @@
 // ==========================================
-// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC, BREVO API, REENVÍO Y PROPIETARIO/SUPLENTE)
+// 5. USUARIOS Y EQUIPO (ALTA CON CREDENCIALES TEMPORALES, RC, BREVO API, REENVÍO, FILTRO Y PROPIETARIO/SUPLENTE)
 // ==========================================
 function normalizarRolUsuarioUI(rol) {
   if (rol === 'pase_lista') return 'rc';
@@ -12,6 +12,93 @@ function etiquetaRolUsuario(rol) {
   if (r === 'coord_zona') return 'coord_zona (Solo lectura de su zona + mapa)';
   if (r === 'rc') return 'rc (Representante de Casilla · Pase de Lista)';
   return 'capturista (Solo captura)';
+}
+
+function normalizarTextoBusquedaUsuario(txt) {
+  return String(txt || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function escaparTextoUsuarioUI(txt) {
+  return String(txt || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function asegurarBarraBusquedaUsuarios() {
+  if (document.getElementById('barra-busqueda-usuarios')) return;
+  const tbody = document.getElementById('tabla-usuarios-body');
+  if (!tbody) return;
+  const tabla = tbody.closest('table');
+  const contenedorTabla = tabla
+    ? (tabla.closest('.tabla-responsive, .table-responsive') || tabla)
+    : null;
+  if (!contenedorTabla || !contenedorTabla.parentNode) return;
+
+  const barra = document.createElement('div');
+  barra.id = 'barra-busqueda-usuarios';
+  barra.className = 'no-print';
+  barra.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin:12px 0 10px 0;';
+  barra.innerHTML = `
+    <div style="display:flex; gap:8px; flex:1; min-width:240px; align-items:center;">
+      <input
+        type="text"
+        id="filtro-buscar-usuario"
+        placeholder="🔍 Buscar por nombre, @usuario o correo..."
+        oninput="filtrarUsuariosPorNombre()"
+        style="flex:1; padding:8px 12px; border:1px solid #d1d5db; border-radius:8px; font-size:0.9rem;"
+      />
+      <button
+        type="button"
+        id="btn-limpiar-filtro-usuario"
+        class="btn btn-sm"
+        onclick="limpiarFiltroUsuarios()"
+        style="display:none; background:#e5e7eb; color:#374151;"
+      >Limpiar</button>
+    </div>
+    <div id="contador-filtro-usuarios" style="font-size:0.82rem; color:#6b7280; font-weight:600;"></div>
+  `;
+
+  contenedorTabla.parentNode.insertBefore(barra, contenedorTabla);
+}
+
+function obtenerUsuariosFiltrados() {
+  const input = document.getElementById('filtro-buscar-usuario');
+  const filtroRaw = input ? input.value.trim() : '';
+  const filtroNorm = normalizarTextoBusquedaUsuario(filtroRaw);
+
+  if (!filtroNorm) {
+    return { lista: cacheUsuarios, filtroRaw: '', filtroNorm: '' };
+  }
+
+  const palabras = filtroNorm.split(/\s+/).filter(Boolean);
+  const lista = cacheUsuarios.filter(u => {
+    const campoBusqueda = normalizarTextoBusquedaUsuario(
+      `${u.nombre || ''} ${u.usuario || ''} ${u.correo || ''}`
+    );
+    return palabras.every(p => campoBusqueda.includes(p));
+  });
+
+  return { lista, filtroRaw, filtroNorm };
+}
+
+function filtrarUsuariosPorNombre() {
+  renderizarUsuariosTabla();
+}
+
+function limpiarFiltroUsuarios() {
+  const input = document.getElementById('filtro-buscar-usuario');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  renderizarUsuariosTabla();
 }
 
 function toggleCampoSeccionUsuario() {
@@ -63,7 +150,36 @@ function renderizarUsuariosTabla() {
   const tbody = document.getElementById('tabla-usuarios-body');
   if (!tbody) return;
 
-  const meta = paginarLista('usuarios', cacheUsuarios, String(cacheUsuarios.length));
+  asegurarBarraBusquedaUsuarios();
+
+  const { lista: listaFiltrada, filtroRaw, filtroNorm } = obtenerUsuariosFiltrados();
+  const btnLimpiar = document.getElementById('btn-limpiar-filtro-usuario');
+  const contadorEl = document.getElementById('contador-filtro-usuarios');
+
+  if (btnLimpiar) {
+    btnLimpiar.style.display = filtroNorm ? 'inline-block' : 'none';
+  }
+  if (contadorEl) {
+    contadorEl.textContent = filtroNorm
+      ? `Mostrando ${listaFiltrada.length} de ${cacheUsuarios.length} usuarios`
+      : `${cacheUsuarios.length} usuarios registrados`;
+  }
+
+  const meta = paginarLista('usuarios', listaFiltrada, `${filtroNorm}|${listaFiltrada.length}`);
+
+  if (listaFiltrada.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" style="text-align:center; padding:18px; color:#6b7280;">
+          ${filtroNorm
+            ? `No se encontraron usuarios que coincidan con "<strong>${escaparTextoUsuarioUI(filtroRaw)}</strong>".`
+            : 'No hay usuarios registrados.'}
+        </td>
+      </tr>
+    `;
+    renderizarPaginacion('usuarios', tbody, meta);
+    return;
+  }
 
   tbody.innerHTML = meta.itemsPagina.map(u => {
     const rolNorm = normalizarRolUsuarioUI(u.rol);
