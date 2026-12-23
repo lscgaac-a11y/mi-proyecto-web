@@ -1,5 +1,5 @@
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL: BLOQUEO ANTI-DUPLICADOS POR ROL, ZONA, RUTA Y SECCIÓN
+// 4B. ESTRUCTURA PRINCIPAL: BLOQUEO ANTI-DUPLICADOS POR ROL, ZONA, RUTA, SECCIÓN Y GEOLOCALIZACIÓN
 // ==========================================
 function obtenerZonasOcupadasPorRegional(editId) {
   const ocupadas = new Set();
@@ -628,6 +628,7 @@ function renderizarEstructura() {
     const jerarquia = obtenerCadenaJerarquicaRegistro(e);
     const secIne = e.seccion_ine || '-';
     const zonasReg = parsearZonasRegistro(e);
+    const tienePin = e.lat !== null && e.lng !== null && e.lat !== undefined && e.lng !== undefined;
 
     const etiquetaZonaRuta = e.rol === 'Coordinador Regional'
       ? `<strong>${zonasReg.map(z => `Zona ${z}`).join(', ')}</strong><br><small style="color:#6b7280;">Coordinación Regional</small>`
@@ -654,7 +655,10 @@ function renderizarEstructura() {
             CURP: ${e.curp || '-'}<br>Clave: ${e.clave_elector || '-'}
           </div>
         </td>
-        <td>${e.telefono || '-'}<br><small style="color:#6b7280;">${e.correo || e.localidad || ''}</small></td>
+        <td>
+          ${e.telefono || '-'}${tienePin ? ` <span class="badge badge-verde" style="font-size:0.7rem;" title="Ubicado en mapa (${e.geo_precision || 'PIN'})">📍</span>` : ''}
+          <br><small style="color:#6b7280;">${e.correo || e.localidad || ''}</small>
+        </td>
         <td>${supHtml}</td>
         <td class="no-print">
           <button type="button" class="btn btn-sm btn-verde" onclick="descargarCedulaPDFPorId(${e.id})" title="Descargar Cédula PDF">📄 Cédula</button>
@@ -743,6 +747,9 @@ async function enviarRegistroEstructura() {
   const nombres = quitarAcentosPreservandoEnie(nombresRaw);
   const curp = snapshotEscaneoEstructura?.curp || document.getElementById('est-curp').value;
   const claveElector = snapshotEscaneoEstructura?.clave_elector || document.getElementById('est-clave-elector').value;
+  const geo = typeof obtenerUbicacionDeFormulario === 'function'
+    ? obtenerUbicacionDeFormulario('estructura')
+    : { lat: null, lng: null, geo_precision: '' };
 
   const payload = {
     rol,
@@ -761,7 +768,10 @@ async function enviarRegistroEstructura() {
     correo: document.getElementById('est-correo').value,
     localidad: document.getElementById('est-localidad').value,
     municipio: document.getElementById('est-municipio').value,
-    codigo_postal: document.getElementById('est-cp').value
+    codigo_postal: document.getElementById('est-cp').value,
+    lat: geo.lat,
+    lng: geo.lng,
+    geo_precision: geo.geo_precision
   };
 
   const url = id ? `/api/estructura/${id}/editar` : '/api/estructura';
@@ -1405,6 +1415,10 @@ function editarEstructura(id) {
   const secsArr = String(e.seccion || '').split(',').map(s => s.trim()).filter(Boolean);
   document.getElementById('est-seccion-principal').value = e.seccion_ine || secsArr[0] || '';
 
+  if (typeof establecerUbicacionEnFormulario === 'function') {
+    establecerUbicacionEnFormulario('estructura', e.lat, e.lng, e.geo_precision || '');
+  }
+
   actualizarEnlaceSuperiorEstructura();
   actualizarPreviewFolioEstructura();
 
@@ -1418,6 +1432,9 @@ function resetFormEstructura() {
   document.getElementById('form-estructura').reset();
   document.getElementById('est-id').value = '';
   document.getElementById('est-municipio').value = 'CUNDUACAN';
+  if (typeof limpiarUbicacionFormulario === 'function') {
+    limpiarUbicacionFormulario('estructura');
+  }
   seccionesSeleccionadasEst.clear();
   zonasRegionalSeleccionadasEst.clear();
   alCambiarRolEstructura();

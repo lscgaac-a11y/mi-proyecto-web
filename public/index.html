@@ -60,6 +60,45 @@
   </div>
 
   <!-- ==========================================
+       MODAL SELECTOR DE UBICACIÓN EN MAPA (DIRECCIÓN + GPS + PIN ARRASTRABLE)
+       ========================================== -->
+  <div id="modal-selector-ubicacion" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarModalSelectorUbicacion()">
+    <div class="modal-card modal-geo-card">
+      <div class="card-header-flex" style="margin-bottom:10px;">
+        <div>
+          <h3 id="geo-modal-titulo" style="margin:0; color:var(--morado-oscuro);">📍 Ubicar Domicilio en el Mapa</h3>
+          <small id="geo-modal-subtitulo" style="color:#6b7280; font-size:0.82rem;">Busca por dirección, usa tu GPS o toca/arrastra el pin sobre la vista satelital.</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-gris" onclick="cerrarModalSelectorUbicacion()">✕ Cerrar</button>
+      </div>
+
+      <div class="geo-modal-toolbar">
+        <input type="text" id="geo-modal-busqueda" placeholder="Calle, colonia o ranchería en Cunduacán..." onkeydown="if (event.key === 'Enter') { event.preventDefault(); buscarDireccionEnModalUbicacion(); }" />
+        <button type="button" class="btn btn-sm btn-morado" onclick="buscarDireccionEnModalUbicacion()">🔎 Buscar</button>
+        <button type="button" class="btn btn-sm btn-verde" onclick="tomarGPSEnModalUbicacion()">📍 Mi GPS</button>
+      </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+        <div style="display:flex; gap:4px; flex-wrap:wrap;">
+          <button type="button" id="btn-geo-capa-calles" class="btn btn-sm btn-gris" onclick="cambiarCapaMapaModal('calles')">🗺️ Calles</button>
+          <button type="button" id="btn-geo-capa-satelite" class="btn btn-sm btn-gris" onclick="cambiarCapaMapaModal('satelite')">🛰️ Satélite</button>
+          <button type="button" id="btn-geo-capa-hibrido" class="btn btn-sm btn-morado" onclick="cambiarCapaMapaModal('hibrido')">🛰️ Híbrido</button>
+        </div>
+        <span id="geo-modal-coords-texto" style="font-size:0.78rem; color:#4b5563; font-family:monospace;">Sin pin seleccionado</span>
+      </div>
+
+      <div id="geo-modal-estado" class="alerta-ine oculto" style="margin-bottom:8px; padding:8px 12px; font-size:0.82rem;"></div>
+
+      <div id="mapa-selector-ubicacion"></div>
+
+      <div class="campo-acciones" style="margin-top:12px; justify-content:flex-end;">
+        <button type="button" class="btn btn-gris" onclick="cerrarModalSelectorUbicacion()">Cancelar</button>
+        <button type="button" class="btn btn-verde" onclick="confirmarUbicacionModal()">✓ Usar Esta Ubicación</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
        MODAL VISOR DE EVIDENCIA FOTOGRÁFICA (IMPUGNACIONES / PRUEBAS)
        ========================================== -->
   <div id="modal-evidencia-foto" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarModalEvidenciaFoto()">
@@ -348,6 +387,9 @@
 
           <form id="form-simpatizante" class="form-grid" autocomplete="off">
             <input type="hidden" id="simp-id" />
+            <input type="hidden" id="simp-lat" />
+            <input type="hidden" id="simp-lng" />
+            <input type="hidden" id="simp-geo-precision" />
             <div class="campo">
               <label for="simp-nombre">Nombre Completo (Apellidos y Nombres, sin acentos) *</label>
               <input type="text" id="simp-nombre" required autocomplete="off" placeholder="EJ. PEREZ LOPEZ JUAN" />
@@ -375,6 +417,20 @@
             <div class="campo">
               <label for="simp-referencia">Promotor / Referencia</label>
               <input type="text" id="simp-referencia" list="lista-promotores-registrados" autocomplete="off" placeholder="Nombre del promotor" />
+            </div>
+            <div class="campo campo-completo">
+              <div class="geo-barra-campo">
+                <div class="geo-barra-info">
+                  <strong>📍 Ubicación en Mapa (Opcional)</strong>
+                  <span id="estado-geo-simpatizante">Sin coordenadas guardadas</span>
+                </div>
+                <div class="geo-barra-botones">
+                  <button type="button" class="btn btn-sm btn-editar" onclick="ubicarPorDireccionEnFormulario('simpatizante')">🔎 Ubicar dirección</button>
+                  <button type="button" class="btn btn-sm btn-verde" onclick="tomarGPSEnFormulario('simpatizante')">📍 GPS aquí</button>
+                  <button type="button" class="btn btn-sm btn-morado" onclick="abrirSelectorUbicacionFormulario('simpatizante')">🗺️ Pin en mapa</button>
+                  <button type="button" id="btn-limpiar-geo-simpatizante" class="btn btn-sm btn-gris oculto" onclick="limpiarUbicacionFormulario('simpatizante')">✕</button>
+                </div>
+              </div>
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar Simpatizante</button>
@@ -512,7 +568,7 @@
           <div id="pl-ap-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS (SEPARANDO CIERRE DE ACTA FINAL, SIN CAMBIAR CASILLA) -->
+        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS -->
         <div id="card-barra-casilla-activa" class="card oculto" style="border-left: 4px solid #15803d; margin-bottom:14px;">
           <div class="card-header-flex" style="margin-bottom:10px;">
             <div>
@@ -559,7 +615,7 @@
               </div>
             </div>
 
-            <!-- FILTRO RÁPIDO POR APELLIDO / RANGO DE LETRAS (APOYO CASILLAS CONTIGUAS) -->
+            <!-- FILTRO RÁPIDO POR APELLIDO / RANGO DE LETRAS -->
             <div id="pl-filtro-apellido-rapido" class="no-print" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:10px; margin-bottom:10px;">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
                 <span style="font-size:0.82rem; font-weight:700; color:var(--morado-oscuro);">
@@ -671,7 +727,7 @@
           <div id="pl-inc-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BLOQUE DE CIERRE DE CASILLA, CANCELACIÓN DE BOLETAS Y CHECKLIST OFICIAL (SEPARADO DEL ACTA FINAL) -->
+        <!-- BLOQUE DE CIERRE DE CASILLA, CANCELACIÓN DE BOLETAS Y CHECKLIST OFICIAL -->
         <div id="pl-bloque-cierre" class="card oculto no-print" style="border-left: 4px solid #7c3aed;">
           <h3 style="margin-bottom:4px;">🔒 Cierre de Casilla y Cancelación de Boletas Sobrantes</h3>
           <p style="font-size:0.84rem; color:#6b7280; margin-bottom:12px;">
@@ -827,6 +883,9 @@
 
           <form id="form-promotor" class="form-grid" autocomplete="off">
             <input type="hidden" id="prom-id" />
+            <input type="hidden" id="prom-lat" />
+            <input type="hidden" id="prom-lng" />
+            <input type="hidden" id="prom-geo-precision" />
             <div class="campo">
               <label for="prom-nombre">Nombre Completo (Apellidos y Nombres, sin acentos) *</label>
               <input type="text" id="prom-nombre" required autocomplete="off" placeholder="EJ. GOMEZ RUIZ MARIA" />
@@ -842,6 +901,20 @@
             <div class="campo">
               <label for="prom-localidad">Localidad / Dirección</label>
               <input type="text" id="prom-localidad" autocomplete="off" placeholder="Colonia, ranchería o poblado" />
+            </div>
+            <div class="campo campo-completo">
+              <div class="geo-barra-campo">
+                <div class="geo-barra-info">
+                  <strong>📍 Ubicación en Mapa (Opcional)</strong>
+                  <span id="estado-geo-promotor">Sin coordenadas guardadas</span>
+                </div>
+                <div class="geo-barra-botones">
+                  <button type="button" class="btn btn-sm btn-editar" onclick="ubicarPorDireccionEnFormulario('promotor')">🔎 Ubicar dirección</button>
+                  <button type="button" class="btn btn-sm btn-verde" onclick="tomarGPSEnFormulario('promotor')">📍 GPS aquí</button>
+                  <button type="button" class="btn btn-sm btn-morado" onclick="abrirSelectorUbicacionFormulario('promotor')">🗺️ Pin en mapa</button>
+                  <button type="button" id="btn-limpiar-geo-promotor" class="btn btn-sm btn-gris oculto" onclick="limpiarUbicacionFormulario('promotor')">✕</button>
+                </div>
+              </div>
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">💾 Guardar Promotor</button>
@@ -1014,6 +1087,9 @@
 
           <form id="form-estructura" class="form-grid" autocomplete="off">
             <input type="hidden" id="est-id" />
+            <input type="hidden" id="est-lat" />
+            <input type="hidden" id="est-lng" />
+            <input type="hidden" id="est-geo-precision" />
 
             <div class="campo campo-completo">
               <strong style="color:var(--morado-oscuro); font-size:0.9rem;">1. Datos Personales (Sin acentos, igual que en INE)</strong>
@@ -1069,6 +1145,20 @@
             <div class="campo">
               <label for="est-cp">Código Postal *</label>
               <input type="text" id="est-cp" name="est_cp_noautofill" maxlength="5" pattern="[0-9]{5}" required autocomplete="new-password" data-lpignore="true" placeholder="86690" />
+            </div>
+            <div class="campo campo-completo">
+              <div class="geo-barra-campo">
+                <div class="geo-barra-info">
+                  <strong>📍 Ubicación en Mapa (Opcional)</strong>
+                  <span id="estado-geo-estructura">Sin coordenadas guardadas</span>
+                </div>
+                <div class="geo-barra-botones">
+                  <button type="button" class="btn btn-sm btn-editar" onclick="ubicarPorDireccionEnFormulario('estructura')">🔎 Ubicar dirección</button>
+                  <button type="button" class="btn btn-sm btn-verde" onclick="tomarGPSEnFormulario('estructura')">📍 GPS aquí</button>
+                  <button type="button" class="btn btn-sm btn-morado" onclick="abrirSelectorUbicacionFormulario('estructura')">🗺️ Pin en mapa</button>
+                  <button type="button" id="btn-limpiar-geo-estructura" class="btn btn-sm btn-gris oculto" onclick="limpiarUbicacionFormulario('estructura')">✕</button>
+                </div>
+              </div>
             </div>
 
             <div class="campo campo-completo" style="margin-top:6px;">
@@ -1188,10 +1278,16 @@
       </section>
 
       <!-- ==========================================
-           5C. MI ZONA · VISTA EXCLUSIVA SOLO LECTURA (COORDINADOR DE ZONA) + MAPA LEAFLET
+           5C. MI ZONA · VISTA EXCLUSIVA SOLO LECTURA (COORDINADOR DE ZONA) + MAPA LEAFLET SATÉLITE / FULLSCREEN / PINES
            ========================================== -->
-      <section id="sec-mi-zona" class="vista-seccion oculto">
-        <div class="card" style="border-left: 4px solid var(--morado-principal);">
+      <section id="sec-mi-zona" class="vista-seccion cz-modo-mapa-movil oculto">
+        <!-- PESTAÑAS EXCLUSIVAS EN MÓVIL PARA ALTERNAR ENTRE MAPA COMPLETO Y ESTRUCTURA -->
+        <div id="cz-tabs-movil" class="cz-tabs-movil no-print">
+          <button type="button" id="cz-tab-btn-mapa" class="btn btn-morado" onclick="cambiarTabMovilMiZona('mapa')">🗺️ Mapa Completo</button>
+          <button type="button" id="cz-tab-btn-estructura" class="btn btn-gris" onclick="cambiarTabMovilMiZona('estructura')">📋 Estructura y Promotores</button>
+        </div>
+
+        <div id="cz-card-resumen" class="card cz-panel-estructura" style="border-left: 4px solid var(--morado-principal);">
           <div class="card-header-flex">
             <div>
               <h3 id="cz-titulo-zona" style="margin:0;">Zona Asignada · Consulta Territorial</h3>
@@ -1233,19 +1329,44 @@
           </div>
         </div>
 
-        <div id="card-mapa-mi-zona" class="card no-print">
-          <div class="card-header-flex" style="margin-bottom:10px;">
+        <div id="card-mapa-mi-zona" class="card cz-panel-mapa no-print">
+          <div class="card-header-flex mapa-header-compact" style="margin-bottom:10px;">
             <div>
-              <h3 style="margin:0;">🗺️ Mapa Interactivo de la Zona (Cartografía Seccional)</h3>
-              <small style="color:#6b7280; font-size:0.82rem;">Haz clic sobre cualquier sección en el mapa o usa los selectores para hacer zoom automático.</small>
+              <h3 style="margin:0;">🗺️ Mapa Interactivo de la Zona</h3>
+              <small class="mapa-subtitulo-ayuda" style="color:#6b7280; font-size:0.82rem;">Alterna entre Calles, Satélite o Híbrido, enciende ubicaciones y expande a pantalla completa.</small>
             </div>
-            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
               <button type="button" class="btn btn-sm btn-gris" onclick="enfocarMapaZonaCompleta()">🎯 Toda la Zona</button>
-              <button type="button" class="btn btn-sm btn-editar" onclick="abrirSIGE8INE()">🌐 Abrir SIGE8 Oficial</button>
+              <button type="button" id="btn-mapa-fullscreen" class="btn btn-sm btn-morado" onclick="togglePantallaCompletaMapa()">⛶ Pantalla Completa</button>
+              <button type="button" class="btn btn-sm btn-editar mapa-btn-sige-extra" onclick="abrirSIGE8INE()">🌐 SIGE8</button>
             </div>
           </div>
 
-          <div class="filtros-bar" style="margin-bottom:10px;">
+          <div class="mapa-controles-capas">
+            <div class="mapa-grupo-base">
+              <button type="button" id="btn-mapa-capa-calles" class="btn btn-sm btn-morado" onclick="cambiarCapaBaseMapaMiZona('calles')">🗺️ Calles</button>
+              <button type="button" id="btn-mapa-capa-satelite" class="btn btn-sm btn-gris" onclick="cambiarCapaBaseMapaMiZona('satelite')">🛰️ Satélite</button>
+              <button type="button" id="btn-mapa-capa-hibrido" class="btn btn-sm btn-gris" onclick="cambiarCapaBaseMapaMiZona('hibrido')">🛰️ Híbrido</button>
+            </div>
+
+            <div class="mapa-grupo-pines">
+              <label class="chip-check-mapa">
+                <input type="checkbox" id="cz-chk-pines-estructura" checked onchange="actualizarMarcadoresMapaMiZona()" />
+                <span class="punto-leyenda punto-estructura"></span> Estructura
+              </label>
+              <label class="chip-check-mapa">
+                <input type="checkbox" id="cz-chk-pines-promotores" checked onchange="actualizarMarcadoresMapaMiZona()" />
+                <span class="punto-leyenda punto-promotor"></span> Promotores
+              </label>
+              <label class="chip-check-mapa">
+                <input type="checkbox" id="cz-chk-pines-simpatizantes" onchange="actualizarMarcadoresMapaMiZona()" />
+                <span class="punto-leyenda punto-simpatizante"></span> Simpatizantes
+              </label>
+              <span id="cz-contador-pines-mapa" class="badge badge-morado" style="font-size:0.74rem;">0 ubicados</span>
+            </div>
+          </div>
+
+          <div class="filtros-bar mapa-filtros-compact" style="margin-bottom:10px;">
             <select id="cz-mapa-filtro-ruta" onchange="enfocarMapaPorRuta()">
               <option value="">Todas las rutas de la zona</option>
             </select>
@@ -1255,10 +1376,10 @@
           </div>
 
           <div id="cz-mapa-estado" class="alerta-ine oculto" style="margin-bottom:10px;"></div>
-          <div id="mapa-mi-zona" style="height:430px; width:100%; border-radius:10px; border:1.5px solid #e9d5ff; z-index:1;"></div>
+          <div id="mapa-mi-zona" class="mapa-mi-zona-canvas"></div>
         </div>
 
-        <div class="card">
+        <div id="cz-card-estructura" class="card cz-panel-estructura">
           <div class="card-header-flex">
             <h3>Estructura y Promotores por Ruta y Sección</h3>
             <div class="acciones-excel no-print">

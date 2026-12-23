@@ -315,6 +315,18 @@ function normalizarEvidenciaFoto(fotoRaw) {
   return '';
 }
 
+function normalizarCoordenada(val, min, max) {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < min || num > max) return null;
+  return Number(num.toFixed(6));
+}
+
+function normalizarGeoPrecision(val) {
+  const limpio = normalizarTexto(val || '');
+  return ['GPS', 'MANUAL', 'DIRECCION', 'LOCALIDAD', 'SECCION'].includes(limpio) ? limpio : '';
+}
+
 function generarUsuarioBase(nombre, rol, seccion, zona) {
   const limpio = quitarAcentosPreservandoEnie(String(nombre || ''))
     .toLowerCase()
@@ -526,6 +538,9 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
   const localidad = normalizarTexto(regEst.localidad);
   const rolTexto = normalizarTexto(regEst.rol || 'ESTRUCTURA');
   const referencia = `ESTRUCTURA · ${rolTexto}`;
+  const lat = normalizarCoordenada(regEst.lat, -90, 90);
+  const lng = normalizarCoordenada(regEst.lng, -180, 180);
+  const geoPrecision = (lat !== null && lng !== null) ? normalizarGeoPrecision(regEst.geo_precision) : '';
 
   const porEstId = await pool.query(
     'SELECT id FROM simpatizantes WHERE estructura_id = $1 LIMIT 1',
@@ -542,9 +557,12 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
         seccion = $5,
         localidad = $6,
         referencia = $7,
-        es_externo = FALSE
-      WHERE id = $8`,
-      [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, porEstId.rows[0].id]
+        es_externo = FALSE,
+        lat = $8::double precision,
+        lng = $9::double precision,
+        geo_precision = $10
+      WHERE id = $11`,
+      [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, lat, lng, geoPrecision, porEstId.rows[0].id]
     );
     return;
   }
@@ -575,18 +593,21 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
         telefono = COALESCE(NULLIF($4, ''), telefono),
         localidad = COALESCE(NULLIF($5, ''), localidad),
         referencia = CASE WHEN COALESCE(referencia, '') = '' THEN $6 ELSE referencia END,
+        lat = COALESCE($7::double precision, lat),
+        lng = COALESCE($8::double precision, lng),
+        geo_precision = CASE WHEN $7::double precision IS NOT NULL THEN $9 ELSE geo_precision END,
         es_externo = FALSE
-      WHERE id = $7`,
-      [regEst.id, curp, claveElector, telefono, localidad, referencia, existente.id]
+      WHERE id = $10`,
+      [regEst.id, curp, claveElector, telefono, localidad, referencia, lat, lng, geoPrecision, existente.id]
     );
     return;
   }
 
   await pool.query(
     `INSERT INTO simpatizantes (
-      nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8)`,
-    [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, regEst.id]
+      nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id, lat, lng, geo_precision
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8, $9::double precision, $10::double precision, $11)`,
+    [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, regEst.id, lat, lng, geoPrecision]
   );
 }
 
@@ -777,6 +798,9 @@ async function inicializarBD() {
       es_externo BOOLEAN DEFAULT FALSE,
       casilla_tipo VARCHAR(10),
       estructura_id INTEGER,
+      lat DOUBLE PRECISION,
+      lng DOUBLE PRECISION,
+      geo_precision VARCHAR(20) DEFAULT '',
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
@@ -785,6 +809,9 @@ async function inicializarBD() {
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS es_externo BOOLEAN DEFAULT FALSE;
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS casilla_tipo VARCHAR(10);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS estructura_id INTEGER;
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS geo_precision VARCHAR(20) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS promotores (
       id SERIAL PRIMARY KEY,
@@ -792,8 +819,15 @@ async function inicializarBD() {
       telefono VARCHAR(30),
       seccion VARCHAR(10) NOT NULL,
       localidad VARCHAR(200),
+      lat DOUBLE PRECISION,
+      lng DOUBLE PRECISION,
+      geo_precision VARCHAR(20) DEFAULT '',
       creado_en TIMESTAMP DEFAULT NOW()
     );
+
+    ALTER TABLE promotores ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+    ALTER TABLE promotores ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+    ALTER TABLE promotores ADD COLUMN IF NOT EXISTS geo_precision VARCHAR(20) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS estructura (
       id SERIAL PRIMARY KEY,
@@ -816,6 +850,9 @@ async function inicializarBD() {
       localidad VARCHAR(250),
       municipio VARCHAR(120) DEFAULT 'CUNDUACAN',
       codigo_postal VARCHAR(10),
+      lat DOUBLE PRECISION,
+      lng DOUBLE PRECISION,
+      geo_precision VARCHAR(20) DEFAULT '',
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
@@ -830,6 +867,9 @@ async function inicializarBD() {
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS correo VARCHAR(150);
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS municipio VARCHAR(120) DEFAULT 'CUNDUACAN';
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS codigo_postal VARCHAR(10);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS geo_precision VARCHAR(20) DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS configuracion_zonas (
       zona INTEGER PRIMARY KEY,
@@ -1259,7 +1299,7 @@ app.delete('/api/usuarios/:id', async (req, res) => {
 });
 
 // ==========================================
-// VISTA EXCLUSIVA SOLO LECTURA: MI ZONA (COORDINADOR DE ZONA)
+// VISTA EXCLUSIVA SOLO LECTURA: MI ZONA (COORDINADOR DE ZONA) + COORDENADAS
 // ==========================================
 app.get('/api/mi-zona/:zona', async (req, res) => {
   try {
@@ -1315,12 +1355,23 @@ app.get('/api/mi-zona/:zona', async (req, res) => {
     const todasSecciones = Array.from(todasSeccionesSet).sort();
 
     let promotoresZona = [];
+    let simpatizantesZona = [];
     if (todasSecciones.length > 0) {
-      const promRes = await pool.query(
-        'SELECT id, nombre, telefono, seccion, localidad FROM promotores WHERE seccion = ANY($1::text[]) ORDER BY seccion ASC, nombre ASC',
-        [todasSecciones]
-      );
+      const [promRes, simpRes] = await Promise.all([
+        pool.query(
+          'SELECT id, nombre, telefono, seccion, localidad, lat, lng, geo_precision FROM promotores WHERE seccion = ANY($1::text[]) ORDER BY seccion ASC, nombre ASC',
+          [todasSecciones]
+        ),
+        pool.query(
+          `SELECT id, nombre, telefono, seccion, localidad, referencia, asistio, COALESCE(es_externo, FALSE) AS es_externo, lat, lng, geo_precision
+           FROM simpatizantes
+           WHERE seccion = ANY($1::text[]) AND lat IS NOT NULL AND lng IS NOT NULL
+           ORDER BY seccion ASC, nombre ASC`,
+          [todasSecciones]
+        )
+      ]);
       promotoresZona = promRes.rows;
+      simpatizantesZona = simpRes.rows;
     }
 
     const promotoresPorSeccion = new Map();
@@ -1346,7 +1397,10 @@ app.get('/api/mi-zona/:zona', async (req, res) => {
         apellidos: reg.apellidos || '',
         telefono: reg.telefono || '',
         correo: reg.correo || '',
-        localidad: reg.localidad || ''
+        localidad: reg.localidad || '',
+        lat: reg.lat ?? null,
+        lng: reg.lng ?? null,
+        geo_precision: reg.geo_precision || ''
       };
     };
 
@@ -1384,11 +1438,107 @@ app.get('/api/mi-zona/:zona', async (req, res) => {
       coordinador_zona: formatearIntegrante(coordZona),
       rutas: rutasDetalle,
       todas_secciones: todasSecciones,
-      total_promotores: promotoresZona.length
+      total_promotores: promotoresZona.length,
+      simpatizantes_geo: simpatizantesZona
     });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al consultar la estructura de la zona.' });
+  }
+});
+
+// ==========================================
+// GEOCODIFICACIÓN HÍBRIDA POR DIRECCIÓN (PROXY NOMINATIM PARA CUNDUACÁN, TABASCO)
+// ==========================================
+async function consultarNominatimTabasco(textoConsulta) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const params = new URLSearchParams({
+      format: 'json',
+      limit: '3',
+      countrycodes: 'mx',
+      viewbox: '-93.45,18.28,-92.95,17.88',
+      bounded: '0',
+      q: textoConsulta
+    });
+    const resp = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      headers: {
+        'User-Agent': 'Cunduacan2027-OrganizacionTerritorial/1.0',
+        'Accept-Language': 'es'
+      },
+      signal: controller.signal
+    });
+    if (!resp.ok) return null;
+    const lista = await resp.json();
+    if (!Array.isArray(lista) || lista.length === 0) return null;
+
+    // Priorizar coincidencias dentro de los límites geográficos de Tabasco
+    const enTabasco = lista.find(item => {
+      const lat = Number(item.lat);
+      const lng = Number(item.lon);
+      return lat >= 17.0 && lat <= 18.8 && lng >= -94.3 && lng <= -90.8;
+    });
+    if (!enTabasco) return null;
+
+    return {
+      lat: Number(Number(enTabasco.lat).toFixed(6)),
+      lng: Number(Number(enTabasco.lon).toFixed(6)),
+      display_name: enTabasco.display_name || textoConsulta
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/mapa/geocodificar', async (req, res) => {
+  try {
+    const qRaw = String(req.query.q || '').trim();
+    const municipio = normalizarTexto(req.query.municipio || 'CUNDUACAN') || 'CUNDUACAN';
+    if (!qRaw || qRaw.length < 3) {
+      return res.status(400).json({ ok: false, error: 'Escribe una dirección o localidad para buscar.' });
+    }
+
+    const direccionLimpia = limpiarDireccionINE(qRaw);
+
+    // Intento 1: dirección completa en Cunduacán, Tabasco
+    const res1 = await consultarNominatimTabasco(`${direccionLimpia}, ${municipio}, Tabasco, Mexico`);
+    if (res1) {
+      return res.json({
+        ok: true,
+        ...res1,
+        precision: 'DIRECCION'
+      });
+    }
+
+    // Intento 2: extraer nombre de colonia / ranchería / ejido quitando prefijos y números
+    const localidadSimplificada = direccionLimpia
+      .replace(/\b(CALLE|C\.|AV\.?|AVENIDA|CARR\.?|CARRETERA|BLVD\.?|PROL\.?|PRIV\.?|AND\.?|CLLJ\.?|S\/N|SIN NOMBRE|MZA\.?|MANZANA|LT\.?|LOTE|NUM\.?|NO\.?|INT\.?|EXT\.?|KM\.?|R\/A\.?|RANCHERIA|EJ\.?|EJIDO|COL\.?|COLONIA|FRACC\.?|POB\.?|POBLADO|VILLA)\b/g, ' ')
+      .replace(/\b\d+[A-Z]?\b/g, ' ')
+      .replace(/[,#.-]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    if (localidadSimplificada && localidadSimplificada.length >= 3 && localidadSimplificada !== direccionLimpia) {
+      const res2 = await consultarNominatimTabasco(`${localidadSimplificada}, ${municipio}, Tabasco, Mexico`);
+      if (res2) {
+        return res.json({
+          ok: true,
+          ...res2,
+          precision: 'LOCALIDAD'
+        });
+      }
+    }
+
+    return res.json({
+      ok: false,
+      error: 'No se encontró la dirección exacta en el callejero; coloca el pin manualmente sobre el mapa satelital.'
+    });
+  } catch (err) {
+    console.error('Error en /api/mapa/geocodificar:', err);
+    return res.status(500).json({ ok: false, error: 'Error al consultar el servicio de ubicación.' });
   }
 });
 
@@ -1631,7 +1781,10 @@ app.post('/api/simpatizantes/externo', async (req, res) => {
 
 app.post('/api/simpatizantes', async (req, res) => {
   try {
-    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, es_externo, asistio, casilla_tipo } = req.body;
+    const {
+      nombre, curp, clave_elector, telefono, seccion, localidad, referencia,
+      es_externo, asistio, casilla_tipo, lat, lng, geo_precision
+    } = req.body;
     if (tieneAcentos(nombre)) {
       return res.status(400).json({
         error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
@@ -1642,9 +1795,14 @@ app.post('/api/simpatizantes', async (req, res) => {
     const asisFinal = esExt ? true : Boolean(asistio);
     const refFinal = esExt ? 'VOTO EXTERNO (JORNADA)' : normalizarTexto(referencia);
     const casNorm = casilla_tipo ? normalizarCasillaTipo(casilla_tipo) : null;
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
 
     await pool.query(
-      'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+      `INSERT INTO simpatizantes (
+        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo, lat, lng, geo_precision
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::double precision, $12::double precision, $13)`,
       [
         normalizarTexto(nombre),
         normalizarCodigoINE(curp),
@@ -1655,7 +1813,10 @@ app.post('/api/simpatizantes', async (req, res) => {
         refFinal,
         asisFinal,
         esExt,
-        casNorm
+        casNorm,
+        latNorm,
+        lngNorm,
+        precNorm
       ]
     );
     res.json({ ok: true });
@@ -1667,15 +1828,22 @@ app.post('/api/simpatizantes', async (req, res) => {
 
 app.patch('/api/simpatizantes/:id/editar', async (req, res) => {
   try {
-    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia } = req.body;
+    const { nombre, curp, clave_elector, telefono, seccion, localidad, referencia, lat, lng, geo_precision } = req.body;
     if (tieneAcentos(nombre)) {
       return res.status(400).json({
         error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
       });
     }
 
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+
     await pool.query(
-      'UPDATE simpatizantes SET nombre = $1, curp = $2, clave_elector = $3, telefono = $4, seccion = $5, localidad = $6, referencia = $7 WHERE id = $8',
+      `UPDATE simpatizantes SET
+        nombre = $1, curp = $2, clave_elector = $3, telefono = $4, seccion = $5,
+        localidad = $6, referencia = $7, lat = $8::double precision, lng = $9::double precision, geo_precision = $10
+       WHERE id = $11`,
       [
         normalizarTexto(nombre),
         normalizarCodigoINE(curp),
@@ -1684,6 +1852,9 @@ app.patch('/api/simpatizantes/:id/editar', async (req, res) => {
         normalizarSeccion(seccion),
         normalizarTexto(localidad),
         normalizarTexto(referencia),
+        latNorm,
+        lngNorm,
+        precNorm,
         req.params.id
       ]
     );
@@ -1789,20 +1960,27 @@ app.get('/api/promotores', async (_req, res) => {
 
 app.post('/api/promotores', async (req, res) => {
   try {
-    const { nombre, telefono, seccion, localidad } = req.body;
+    const { nombre, telefono, seccion, localidad, lat, lng, geo_precision } = req.body;
     if (tieneAcentos(nombre)) {
       return res.status(400).json({
         error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
       });
     }
 
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+
     await pool.query(
-      'INSERT INTO promotores (nombre, telefono, seccion, localidad) VALUES ($1, $2, $3, $4)',
+      'INSERT INTO promotores (nombre, telefono, seccion, localidad, lat, lng, geo_precision) VALUES ($1, $2, $3, $4, $5::double precision, $6::double precision, $7)',
       [
         normalizarTexto(nombre),
         String(telefono || '').trim(),
         normalizarSeccion(seccion),
-        normalizarTexto(localidad)
+        normalizarTexto(localidad),
+        latNorm,
+        lngNorm,
+        precNorm
       ]
     );
     res.json({ ok: true });
@@ -1814,20 +1992,27 @@ app.post('/api/promotores', async (req, res) => {
 
 app.patch('/api/promotores/:id/editar', async (req, res) => {
   try {
-    const { nombre, telefono, seccion, localidad } = req.body;
+    const { nombre, telefono, seccion, localidad, lat, lng, geo_precision } = req.body;
     if (tieneAcentos(nombre)) {
       return res.status(400).json({
         error: 'No se permiten acentos en nombres ni apellidos (igual que en la credencial INE).'
       });
     }
 
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+
     await pool.query(
-      'UPDATE promotores SET nombre = $1, telefono = $2, seccion = $3, localidad = $4 WHERE id = $5',
+      'UPDATE promotores SET nombre = $1, telefono = $2, seccion = $3, localidad = $4, lat = $5::double precision, lng = $6::double precision, geo_precision = $7 WHERE id = $8',
       [
         normalizarTexto(nombre),
         String(telefono || '').trim(),
         normalizarSeccion(seccion),
         normalizarTexto(localidad),
+        latNorm,
+        lngNorm,
+        precNorm,
         req.params.id
       ]
     );
@@ -2041,7 +2226,10 @@ app.post('/api/estructura', async (req, res) => {
       correo,
       localidad,
       municipio,
-      codigo_postal
+      codigo_postal,
+      lat,
+      lng,
+      geo_precision
     } = req.body;
 
     if (tieneAcentos(apellido_paterno) || tieneAcentos(apellido_materno) || tieneAcentos(nombres)) {
@@ -2080,12 +2268,17 @@ app.post('/api/estructura', async (req, res) => {
       return res.status(400).json({ error: errorDup });
     }
 
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+
     const inserted = await pool.query(
       `INSERT INTO estructura (
         rol, zona, zonas, ruta, seccion, seccion_ine, curp, clave_elector,
         apellido_paterno, apellido_materno, nombres, apellidos,
-        fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal,
+        lat, lng, geo_precision
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::double precision, $20::double precision, $21)
       RETURNING *`,
       [
         rol,
@@ -2105,7 +2298,10 @@ app.post('/api/estructura', async (req, res) => {
         normalizarCorreo(correo),
         normalizarTexto(localidad),
         normalizarTexto(municipio) || 'CUNDUACAN',
-        normalizarCP(codigo_postal)
+        normalizarCP(codigo_postal),
+        latNorm,
+        lngNorm,
+        precNorm
       ]
     );
 
@@ -2145,7 +2341,10 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
       correo,
       localidad,
       municipio,
-      codigo_postal
+      codigo_postal,
+      lat,
+      lng,
+      geo_precision
     } = req.body;
 
     if (tieneAcentos(apellido_paterno) || tieneAcentos(apellido_materno) || tieneAcentos(nombres)) {
@@ -2185,6 +2384,9 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
     }
 
     const folioActualizado = construirFolioEstructura(rol, req.params.id);
+    const latNorm = normalizarCoordenada(lat, -90, 90);
+    const lngNorm = normalizarCoordenada(lng, -180, 180);
+    const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
 
     const updated = await pool.query(
       `UPDATE estructura SET
@@ -2206,8 +2408,11 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         correo = $16,
         localidad = $17,
         municipio = $18,
-        codigo_postal = $19
-      WHERE id = $20
+        codigo_postal = $19,
+        lat = $20::double precision,
+        lng = $21::double precision,
+        geo_precision = $22
+      WHERE id = $23
       RETURNING *`,
       [
         folioActualizado,
@@ -2229,6 +2434,9 @@ app.patch('/api/estructura/:id/editar', async (req, res) => {
         normalizarTexto(localidad),
         normalizarTexto(municipio) || 'CUNDUACAN',
         normalizarCP(codigo_postal),
+        latNorm,
+        lngNorm,
+        precNorm,
         req.params.id
       ]
     );

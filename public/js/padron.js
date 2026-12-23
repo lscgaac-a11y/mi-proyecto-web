@@ -1,5 +1,5 @@
 // ==========================================
-// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE, APERTURA, CIERRE SEPARADO Y FILTRO APELLIDO)
+// 2. SIMPATIZANTES, PASE DE LISTA Y VOTO EXTERNO (CON SOPORTE OFFLINE, APERTURA, CIERRE SEPARADO, FILTRO APELLIDO Y GEO)
 // ==========================================
 const CLAVE_CASILLA_OPERADOR_PREFIX = 'territorial_casilla_operador_v1_';
 let rangoApellidoPaseLista = 'ALL';
@@ -185,6 +185,9 @@ function aplicarPendientesOfflineEnCacheSimpatizantes(listaServidor) {
         seccion: String(accion.body?.seccion || '').trim().padStart(4, '0'),
         localidad: accion.body?.localidad || '',
         referencia: accion.body?.referencia || '',
+        lat: accion.body?.lat ?? null,
+        lng: accion.body?.lng ?? null,
+        geo_precision: accion.body?.geo_precision || '',
         es_externo: false,
         asistio: false,
         _pendienteOffline: true
@@ -554,6 +557,7 @@ function renderizarSimpatizantes() {
 
   tbody.innerHTML = meta.itemsPagina.map(s => {
     const esLocalOffline = String(s.id).startsWith('offline_');
+    const tienePin = s.lat !== null && s.lng !== null && s.lat !== undefined && s.lng !== undefined;
     return `
       <tr>
         <td>
@@ -571,7 +575,10 @@ function renderizarSimpatizantes() {
         <td style="font-family:monospace; font-size:0.84rem;">${s.curp || '-'}</td>
         <td style="font-family:monospace; font-size:0.84rem;">${s.clave_elector || '-'}</td>
         <td>${s.telefono || ''}</td>
-        <td>${s.localidad || ''}</td>
+        <td>
+          ${s.localidad || ''}
+          ${tienePin ? `<span class="badge badge-verde" style="margin-left:4px; font-size:0.7rem;" title="Ubicado en mapa (${s.geo_precision || 'PIN'})">📍</span>` : ''}
+        </td>
         <td>${s.referencia || ''}</td>
         <td class="no-print">
           ${esLocalOffline
@@ -913,6 +920,10 @@ async function guardarSimpatizante(e) {
   }
 
   const id = document.getElementById('simp-id').value;
+  const geo = typeof obtenerUbicacionDeFormulario === 'function'
+    ? obtenerUbicacionDeFormulario('simpatizante')
+    : { lat: null, lng: null, geo_precision: '' };
+
   const payload = {
     nombre: quitarAcentosPreservandoEnie(nombreVal),
     curp: document.getElementById('simp-curp').value,
@@ -920,7 +931,10 @@ async function guardarSimpatizante(e) {
     telefono: document.getElementById('simp-telefono').value,
     seccion: document.getElementById('simp-seccion').value,
     localidad: document.getElementById('simp-localidad').value,
-    referencia: document.getElementById('simp-referencia').value
+    referencia: document.getElementById('simp-referencia').value,
+    lat: geo.lat,
+    lng: geo.lng,
+    geo_precision: geo.geo_precision
   };
 
   const url = id ? `/api/simpatizantes/${id}/editar` : '/api/simpatizantes';
@@ -984,6 +998,9 @@ function editarSimpatizante(id) {
   document.getElementById('simp-seccion').value = s.seccion;
   document.getElementById('simp-localidad').value = s.localidad || '';
   document.getElementById('simp-referencia').value = s.referencia || '';
+  if (typeof establecerUbicacionEnFormulario === 'function') {
+    establecerUbicacionEnFormulario('simpatizante', s.lat, s.lng, s.geo_precision || '');
+  }
   document.getElementById('titulo-form-simp').textContent = 'Editar Simpatizante';
   document.getElementById('btn-cancelar-simp').classList.remove('oculto');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -993,6 +1010,9 @@ function resetFormSimpatizante() {
   document.getElementById('form-simpatizante').reset();
   desbloquearCamposINE(['simp-nombre', 'simp-curp', 'simp-clave-elector', 'simp-seccion', 'simp-localidad']);
   document.getElementById('simp-id').value = '';
+  if (typeof limpiarUbicacionFormulario === 'function') {
+    limpiarUbicacionFormulario('simpatizante');
+  }
   document.getElementById('titulo-form-simp').textContent = 'Registrar Simpatizante';
   document.getElementById('btn-cancelar-simp').classList.add('oculto');
   document.getElementById('estado-ine-simpatizante').classList.add('oculto');
@@ -1121,7 +1141,9 @@ function exportarExcelSimpatizantes() {
     Telefono: s.telefono || '',
     Localidad: s.localidad || '',
     Referencia: s.referencia || '',
-    Asistio: s.asistio ? 'SI' : 'NO'
+    Asistio: s.asistio ? 'SI' : 'NO',
+    Latitud: s.lat ?? '',
+    Longitud: s.lng ?? ''
   }));
   const ws = XLSX.utils.json_to_sheet(datos);
   const wb = XLSX.utils.book_new();
@@ -1182,7 +1204,7 @@ async function importarExcelSimpatizantes(e) {
 }
 
 // ==========================================
-// 3. PROMOTORES (CON CACHÉ LOCAL Y COLA OFFLINE)
+// 3. PROMOTORES (CON CACHÉ LOCAL, COLA OFFLINE Y GEO)
 // ==========================================
 function aplicarPendientesOfflineEnCachePromotores(listaServidor) {
   const cola = obtenerColaOffline();
@@ -1197,6 +1219,9 @@ function aplicarPendientesOfflineEnCachePromotores(listaServidor) {
         telefono: accion.body?.telefono || '',
         seccion: String(accion.body?.seccion || '').trim().padStart(4, '0'),
         localidad: accion.body?.localidad || '',
+        lat: accion.body?.lat ?? null,
+        lng: accion.body?.lng ?? null,
+        geo_precision: accion.body?.geo_precision || '',
         _pendienteOffline: true
       });
     }
@@ -1265,6 +1290,7 @@ function renderizarPromotores() {
     const totalReferidos = cacheSimpatizantes.filter(
       s => !s.es_externo && String(s.referencia || '').trim().toUpperCase() === nombreProm
     ).length;
+    const tienePin = p.lat !== null && p.lng !== null && p.lat !== undefined && p.lng !== undefined;
 
     return `
       <tr>
@@ -1274,7 +1300,10 @@ function renderizarPromotores() {
           ${p._pendienteOffline ? ' <span class="badge badge-ambar">⏳ Sync</span>' : ''}
         </td>
         <td>${p.telefono || ''}</td>
-        <td>${p.localidad || ''}</td>
+        <td>
+          ${p.localidad || ''}
+          ${tienePin ? `<span class="badge badge-verde" style="margin-left:4px; font-size:0.7rem;" title="Ubicado en mapa (${p.geo_precision || 'PIN'})">📍</span>` : ''}
+        </td>
         <td><span class="badge badge-verde">${totalReferidos} / ${META_SIMPATIZANTES_PROMOTOR}</span></td>
         <td class="no-print">
           ${esLocalOffline
@@ -1298,11 +1327,18 @@ async function guardarPromotor(e) {
   }
 
   const id = document.getElementById('prom-id').value;
+  const geo = typeof obtenerUbicacionDeFormulario === 'function'
+    ? obtenerUbicacionDeFormulario('promotor')
+    : { lat: null, lng: null, geo_precision: '' };
+
   const payload = {
     nombre: quitarAcentosPreservandoEnie(nombreVal),
     telefono: document.getElementById('prom-telefono').value,
     seccion: document.getElementById('prom-seccion').value,
-    localidad: document.getElementById('prom-localidad').value
+    localidad: document.getElementById('prom-localidad').value,
+    lat: geo.lat,
+    lng: geo.lng,
+    geo_precision: geo.geo_precision
   };
 
   const url = id ? `/api/promotores/${id}/editar` : '/api/promotores';
@@ -1363,6 +1399,9 @@ function editarPromotor(id) {
   document.getElementById('prom-telefono').value = p.telefono || '';
   document.getElementById('prom-seccion').value = p.seccion;
   document.getElementById('prom-localidad').value = p.localidad || '';
+  if (typeof establecerUbicacionEnFormulario === 'function') {
+    establecerUbicacionEnFormulario('promotor', p.lat, p.lng, p.geo_precision || '');
+  }
   document.getElementById('titulo-form-prom').textContent = 'Editar Promotor';
   document.getElementById('btn-cancelar-prom').classList.remove('oculto');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1372,6 +1411,9 @@ function resetFormPromotor() {
   document.getElementById('form-promotor').reset();
   desbloquearCamposINE(['prom-nombre', 'prom-seccion', 'prom-localidad']);
   document.getElementById('prom-id').value = '';
+  if (typeof limpiarUbicacionFormulario === 'function') {
+    limpiarUbicacionFormulario('promotor');
+  }
   document.getElementById('titulo-form-prom').textContent = 'Registrar Promotor';
   document.getElementById('btn-cancelar-prom').classList.add('oculto');
   document.getElementById('estado-ine-promotor').classList.add('oculto');
@@ -1397,7 +1439,9 @@ function exportarExcelPromotores() {
       Nombre: p.nombre,
       Telefono: p.telefono || '',
       Localidad: p.localidad || '',
-      Simpatizantes: totalReferidos
+      Simpatizantes: totalReferidos,
+      Latitud: p.lat ?? '',
+      Longitud: p.lng ?? ''
     };
   });
   const ws = XLSX.utils.json_to_sheet(datos);

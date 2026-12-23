@@ -1,4 +1,4 @@
-const CACHE_NAME = 'territorial-cunduacan-v3';
+const CACHE_NAME = 'territorial-cunduacan-v4';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -50,12 +50,10 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Las llamadas a la API van directo a red (o fallan para usar cola offline)
   if (url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Navegación principal (abrir o recargar la página sin señal)
   if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
     event.respondWith(
       fetch(request)
@@ -74,7 +72,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Recursos estáticos locales (CSS, JS, imágenes): Network First con respaldo offline
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(request)
