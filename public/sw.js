@@ -1,4 +1,4 @@
-const CACHE_NAME = 'territorial-cunduacan-v2';
+const CACHE_NAME = 'territorial-cunduacan-v3';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -50,7 +50,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Las llamadas a la API van a red o fallan para usar caché local y cola offline
+  // Las llamadas a la API van directo a red (o fallan para usar cola offline)
   if (url.pathname.startsWith('/api/')) {
     return;
   }
@@ -74,22 +74,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Recursos estáticos locales (CSS, JS, imágenes): Cache First con actualización en segundo plano
+  // Recursos estáticos locales (CSS, JS, imágenes): Network First con respaldo offline
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(request).then((cachedResponse) => {
-        const fetchPromise = fetch(request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.ok) {
-              const copy = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedResponse);
-
-        return cachedResponse || fetchPromise;
-      })
+      fetch(request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.ok) {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached;
+        })
     );
   }
 });

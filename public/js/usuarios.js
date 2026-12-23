@@ -37,7 +37,7 @@ function asegurarBarraBusquedaUsuarios() {
   if (!tbody) return;
   const tabla = tbody.closest('table');
   const contenedorTabla = tabla
-    ? (tabla.closest('.tabla-responsive, .table-responsive') || tabla)
+    ? (tabla.closest('.tabla-wrap, .tabla-responsive, .table-responsive') || tabla)
     : null;
   if (!contenedorTabla || !contenedorTabla.parentNode) return;
 

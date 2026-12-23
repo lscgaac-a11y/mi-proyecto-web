@@ -1706,7 +1706,7 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
       const sec = normalizarSeccion(seccion_asignada);
       const result = await pool.query(
         `UPDATE simpatizantes
-         SET asistio = TRUE, casilla_tipo = COALESCE($3, casilla_tipo)
+         SET asistio = TRUE, casilla_tipo = COALESCE($3::varchar, casilla_tipo)
          WHERE id = $1 AND seccion = $2 AND asistio = FALSE`,
         [req.params.id, sec, casNorm]
       );
@@ -1716,11 +1716,18 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
       return res.json({ ok: true });
     }
 
+    const asistioBool = Boolean(asistio);
     await pool.query(
       `UPDATE simpatizantes
-       SET asistio = $1, casilla_tipo = CASE WHEN $1 = TRUE AND $2 IS NOT NULL THEN $2 ELSE casilla_tipo END
+       SET
+         asistio = $1::boolean,
+         casilla_tipo = CASE
+           WHEN $1::boolean = FALSE THEN NULL
+           WHEN $2::varchar IS NOT NULL THEN $2::varchar
+           ELSE casilla_tipo
+         END
        WHERE id = $3`,
-      [Boolean(asistio), casNorm, req.params.id]
+      [asistioBool, casNorm, req.params.id]
     );
     res.json({ ok: true });
   } catch (err) {
@@ -2528,7 +2535,7 @@ app.delete('/api/jornada/casillas/:id', async (req, res) => {
       (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
     ).trim().toLowerCase();
 
-    if (rolSolicitante && rolSolicitante !== 'admin') {
+    if (rolSolicitante !== 'admin') {
       return res.status(403).json({
         error: 'Solo el super usuario (admin) puede eliminar casillas registradas o instaladas.'
       });
@@ -2620,6 +2627,33 @@ app.patch('/api/jornada/incidencias/:id/estado', async (req, res) => {
   }
 });
 
+app.delete('/api/jornada/incidencias/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const rolSolicitante = String(
+      (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
+    ).trim().toLowerCase();
+
+    if (rolSolicitante !== 'admin') {
+      return res.status(403).json({
+        error: 'Solo el super usuario (admin) puede eliminar incidencias.'
+      });
+    }
+
+    const result = await pool.query(
+      'DELETE FROM jornada_incidencias WHERE id = $1 RETURNING id, seccion, casilla_tipo',
+      [id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Incidencia no encontrada.' });
+    }
+    res.json({ ok: true, eliminada: result.rows[0] });
+  } catch (err) {
+    console.error('Error DELETE /api/jornada/incidencias/:id:', err);
+    res.status(500).json({ error: 'No se pudo eliminar la incidencia.' });
+  }
+});
+
 app.get('/api/jornada/actas', async (_req, res) => {
   try {
     const result = await pool.query(
@@ -2692,6 +2726,33 @@ app.patch('/api/jornada/actas/:id/validar', async (req, res) => {
   } catch (err) {
     console.error('Error PATCH /api/jornada/actas/:id/validar:', err);
     res.status(500).json({ error: 'No se pudo actualizar la validación del acta.' });
+  }
+});
+
+app.delete('/api/jornada/actas/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const rolSolicitante = String(
+      (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
+    ).trim().toLowerCase();
+
+    if (rolSolicitante !== 'admin') {
+      return res.status(403).json({
+        error: 'Solo el super usuario (admin) puede eliminar actas de cómputo.'
+      });
+    }
+
+    const result = await pool.query(
+      'DELETE FROM jornada_actas WHERE id = $1 RETURNING id, seccion, casilla_tipo, eleccion',
+      [id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Acta no encontrada.' });
+    }
+    res.json({ ok: true, eliminada: result.rows[0] });
+  } catch (err) {
+    console.error('Error DELETE /api/jornada/actas/:id:', err);
+    res.status(500).json({ error: 'No se pudo eliminar el acta.' });
   }
 });
 

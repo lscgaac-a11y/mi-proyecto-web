@@ -1152,7 +1152,12 @@ function navegarA(idSeccion, titulo) {
       Promise.all([cargarSimpatizantes(), cargarPromotores()]);
     }
   }
-  if (idSeccion === 'sec-pase-lista') cargarSimpatizantes();
+  if (idSeccion === 'sec-pase-lista') {
+    if (typeof restaurarEvidenciasDesdeIndexedDB === 'function') {
+      restaurarEvidenciasDesdeIndexedDB();
+    }
+    cargarSimpatizantes();
+  }
   if (idSeccion === 'sec-promotores') {
     if (esCapturista()) {
       cargarPromotores();
@@ -1358,7 +1363,6 @@ function iniciarSesionUI() {
     if (grupoExtSec) grupoExtSec.classList.add('oculto');
     if (inputExtSec) inputExtSec.required = false;
 
-    cargarSimpatizantes();
     const repTxt = usuarioActual.tipo_representacion ? ` (${usuarioActual.tipo_representacion})` : '';
     navegarA('sec-pase-lista', `RC${repTxt} · Sección ${usuarioActual.seccion_asignada || ''}`);
   } else if (esCoordZona()) {
@@ -1375,10 +1379,8 @@ function iniciarSesionUI() {
     if (cardTablaProm) cardTablaProm.classList.add('oculto');
     if (btnImprimir) btnImprimir.classList.add('oculto');
 
-    cargarPromotores();
     navegarA('sec-simpatizantes', 'Captura de Simpatizantes');
   } else {
-    cargarTodo();
     navegarA('sec-avances', 'Avances y Resumen General');
   }
 

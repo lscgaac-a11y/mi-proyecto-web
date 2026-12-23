@@ -1635,6 +1635,54 @@ async function avanzarEstadoIncidencia(id, estadoActual) {
   }
 }
 
+async function eliminarIncidenciaJornada(id) {
+  if (typeof esSuperUsuario === 'function' && !esSuperUsuario()) {
+    alert('Solo el super usuario (admin) puede eliminar incidencias.');
+    return;
+  }
+
+  const item = cacheJornadaIncidencias.find(i => String(i.id) === String(id));
+  const etiqueta = item
+    ? `Sección ${item.seccion} · ${item.casilla_tipo || 'B1'} (${item.tipo || 'INCIDENCIA'})`
+    : `ID ${id}`;
+
+  if (!confirm(`¿Eliminar definitivamente la incidencia de ${etiqueta}?`)) {
+    return;
+  }
+
+  if (String(id).startsWith('offline_')) {
+    cacheJornadaIncidencias = cacheJornadaIncidencias.filter(i => String(i.id) !== String(id));
+    actualizarKPIsJornada();
+    renderizarIncidenciasJornada();
+    mostrarEstadoJornada('je-estado-incidencia', `✓ Incidencia local ${etiqueta} descartada.`, 'ok');
+    return;
+  }
+
+  try {
+    const rolActual = String(usuarioActual?.rol || 'admin').trim().toLowerCase();
+    const res = await fetch(`/api/jornada/incidencias/${encodeURIComponent(id)}?rol=${encodeURIComponent(rolActual)}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Rol': rolActual
+      },
+      body: JSON.stringify({ rol: rolActual })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      mostrarEstadoJornada('je-estado-incidencia', data.error || 'No se pudo eliminar la incidencia.', 'error');
+      return;
+    }
+
+    mostrarEstadoJornada('je-estado-incidencia', `✓ Incidencia de ${etiqueta} eliminada correctamente.`, 'ok');
+    await cargarJornadaElectoral();
+  } catch (err) {
+    console.error('Error eliminando incidencia:', err);
+    mostrarEstadoJornada('je-estado-incidencia', 'Error de conexión al eliminar la incidencia.', 'error');
+  }
+}
+
 function renderizarIncidenciasJornada() {
   const tbody = document.getElementById('je-tabla-incidencias-body');
   if (!tbody) return;
@@ -1656,6 +1704,8 @@ function renderizarIncidenciasJornada() {
     return;
   }
 
+  const puedeEliminar = typeof esSuperUsuario === 'function' && esSuperUsuario();
+
   tbody.innerHTML = filtradas.map(i => {
     const badgeGrav = i.gravedad === 'ALTA'
       ? '<span class="badge badge-ambar" style="background:#fee2e2; color:#b91c1c;">ALTA</span>'
@@ -1670,6 +1720,16 @@ function renderizarIncidenciasJornada() {
       `${i.tipo} · Gravedad: ${i.gravedad} · Protesta: ${i.escrito_protesta ? 'Sí' : 'No'}`
     );
 
+    const btnEstado = i.estado !== 'RESUELTA'
+      ? `<button type="button" class="btn btn-sm btn-editar" onclick="avanzarEstadoIncidencia('${i.id}', '${i.estado}')">
+          ${i.estado === 'ABIERTA' ? 'Atender' : 'Resolver'}
+         </button>`
+      : '<span style="color:#15803d; font-size:0.8rem;">✓ Resuelta</span>';
+
+    const btnEliminar = puedeEliminar
+      ? `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarIncidenciaJornada('${i.id}')" title="Eliminar incidencia (Solo Admin)">🗑️ Eliminar</button>`
+      : '';
+
     return `
       <tr>
         <td>
@@ -1683,11 +1743,10 @@ function renderizarIncidenciasJornada() {
         <td>${i.escrito_protesta ? '<strong>Sí</strong>' : 'No'}</td>
         <td>${celdaEv}</td>
         <td class="no-print">
-          ${i.estado !== 'RESUELTA'
-            ? `<button type="button" class="btn btn-sm btn-editar" onclick="avanzarEstadoIncidencia('${i.id}', '${i.estado}')">
-                ${i.estado === 'ABIERTA' ? 'Atender' : 'Resolver'}
-               </button>`
-            : '<span style="color:#15803d; font-size:0.8rem;">✓ Resuelta</span>'}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            ${btnEstado}
+            ${btnEliminar}
+          </div>
         </td>
       </tr>
     `;
@@ -1773,6 +1832,54 @@ async function alternarValidacionActa(id, estadoActual) {
   }
 }
 
+async function eliminarActaJornada(id) {
+  if (typeof esSuperUsuario === 'function' && !esSuperUsuario()) {
+    alert('Solo el super usuario (admin) puede eliminar actas de cómputo.');
+    return;
+  }
+
+  const item = cacheJornadaActas.find(a => String(a.id) === String(id));
+  const etiqueta = item
+    ? `Sección ${normalizarSeccionJE(item.seccion)} · ${item.casilla_tipo || 'B1'} (${item.eleccion || 'MUNICIPAL'})`
+    : `ID ${id}`;
+
+  if (!confirm(`¿Eliminar definitivamente el acta de ${etiqueta}?`)) {
+    return;
+  }
+
+  if (String(id).startsWith('offline_')) {
+    cacheJornadaActas = cacheJornadaActas.filter(a => String(a.id) !== String(id));
+    actualizarKPIsJornada();
+    renderizarActasJornada();
+    mostrarEstadoJornada('je-estado-acta', `✓ Acta local ${etiqueta} descartada.`, 'ok');
+    return;
+  }
+
+  try {
+    const rolActual = String(usuarioActual?.rol || 'admin').trim().toLowerCase();
+    const res = await fetch(`/api/jornada/actas/${encodeURIComponent(id)}?rol=${encodeURIComponent(rolActual)}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Rol': rolActual
+      },
+      body: JSON.stringify({ rol: rolActual })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      mostrarEstadoJornada('je-estado-acta', data.error || 'No se pudo eliminar el acta.', 'error');
+      return;
+    }
+
+    mostrarEstadoJornada('je-estado-acta', `✓ Acta de ${etiqueta} eliminada correctamente.`, 'ok');
+    await cargarJornadaElectoral();
+  } catch (err) {
+    console.error('Error eliminando acta:', err);
+    mostrarEstadoJornada('je-estado-acta', 'Error de conexión al eliminar el acta.', 'error');
+  }
+}
+
 function renderizarActasJornada() {
   const tbody = document.getElementById('je-tabla-actas-body');
   if (!tbody) return;
@@ -1809,6 +1916,8 @@ function renderizarActasJornada() {
     return;
   }
 
+  const puedeEliminar = typeof esSuperUsuario === 'function' && esSuperUsuario();
+
   tbody.innerHTML = filtradas.map(a => {
     const secNorm = normalizarSeccionJE(a.seccion);
     const casTipo = String(a.casilla_tipo || 'B1').trim().toUpperCase();
@@ -1829,6 +1938,16 @@ function renderizarActasJornada() {
       `${a.eleccion || 'MUNICIPAL'} · Propios: ${propios} · Total: ${total}`
     );
 
+    const btnValidar = String(a.id).startsWith('offline_')
+      ? '<span style="color:#b45309; font-size:0.8rem;">Pendiente sync</span>'
+      : `<button type="button" class="btn btn-sm ${a.validada ? 'btn-verde' : 'btn-gris'}" onclick="alternarValidacionActa(${a.id}, ${Boolean(a.validada)})">
+          ${a.validada ? '✓ Validada' : 'Validar'}
+         </button>`;
+
+    const btnEliminar = puedeEliminar
+      ? `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarActaJornada('${a.id}')" title="Eliminar acta (Solo Admin)">🗑️ Eliminar</button>`
+      : '';
+
     return `
       <tr>
         <td>
@@ -1848,11 +1967,10 @@ function renderizarActasJornada() {
         <td><strong>${total}</strong></td>
         <td>${celdaEv}</td>
         <td class="no-print">
-          ${String(a.id).startsWith('offline_')
-            ? '<span style="color:#b45309; font-size:0.8rem;">Pendiente sync</span>'
-            : `<button type="button" class="btn btn-sm ${a.validada ? 'btn-verde' : 'btn-gris'}" onclick="alternarValidacionActa(${a.id}, ${Boolean(a.validada)})">
-                ${a.validada ? '✓ Validada' : 'Validar'}
-               </button>`}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            ${btnValidar}
+            ${btnEliminar}
+          </div>
         </td>
       </tr>
     `;

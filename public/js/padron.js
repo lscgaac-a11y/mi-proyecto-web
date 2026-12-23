@@ -151,7 +151,11 @@ function aplicarPendientesOfflineEnCacheSimpatizantes(listaServidor) {
       const target = resultado.find(s => String(s.id) === String(accion.simpatizanteId));
       if (target) {
         target.asistio = Boolean(accion.body?.asistio);
-        if (accion.body?.casilla_tipo) target.casilla_tipo = accion.body.casilla_tipo;
+        if (!target.asistio) {
+          target.casilla_tipo = null;
+        } else if (accion.body?.casilla_tipo) {
+          target.casilla_tipo = accion.body.casilla_tipo;
+        }
         target._pendienteOffline = true;
       }
     } else if (accion.tipo === 'voto_externo') {
@@ -1039,7 +1043,11 @@ async function toggleAsistencia(id, asistio) {
 
     if (item) {
       item.asistio = Boolean(asistio);
-      if (asistio && payload.casilla_tipo) item.casilla_tipo = payload.casilla_tipo;
+      if (!asistio) {
+        item.casilla_tipo = null;
+      } else if (payload.casilla_tipo) {
+        item.casilla_tipo = payload.casilla_tipo;
+      }
       item._pendienteOffline = false;
     }
     renderizarSimpatizantes();
@@ -1058,7 +1066,11 @@ async function toggleAsistencia(id, asistio) {
 
       if (item) {
         item.asistio = Boolean(asistio);
-        if (asistio && payload.casilla_tipo) item.casilla_tipo = payload.casilla_tipo;
+        if (!asistio) {
+          item.casilla_tipo = null;
+        } else if (payload.casilla_tipo) {
+          item.casilla_tipo = payload.casilla_tipo;
+        }
         item._pendienteOffline = true;
       }
       renderizarSimpatizantes();
