@@ -1050,7 +1050,7 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
 document.addEventListener('DOMContentLoaded', async () => {
   asegurarViewportMovil();
 
-  // Si es enlace público (?promotor=... o ?encuesta=...), abrir directamente sin login
+  // Si es enlace público (?promotor=..., ?encuesta=... o ?ubicar-estructura=...), abrir directamente sin login
   if (typeof inicializarVistaPublicaAuditoria === 'function' && inicializarVistaPublicaAuditoria()) {
     return;
   }
@@ -1071,6 +1071,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.key === 'Escape') {
       cerrarDetalleSeccion();
       if (typeof cerrarModalEvidenciaFoto === 'function') cerrarModalEvidenciaFoto();
+      if (typeof cerrarModalZonasAuditoriaUsuario === 'function') cerrarModalZonasAuditoriaUsuario();
     }
   });
 
@@ -1107,6 +1108,9 @@ function poblarCatalogosIniciales() {
   poblarSelectorZonasConfig();
   renderizarEditorConfigZona();
   alCambiarRolEstructura();
+  if (typeof inicializarChipsZonasAuditoriaUsuarios === 'function') {
+    inicializarChipsZonasAuditoriaUsuarios();
+  }
 }
 
 function poblarSelectorZonasConfig() {
@@ -1197,10 +1201,15 @@ function navegarA(idSeccion, titulo) {
   if (idSeccion === 'sec-jornada' && typeof cargarJornadaElectoral === 'function') {
     cargarJornadaElectoral();
   }
-  if (idSeccion === 'sec-auditoria' && esSuperUsuario() && typeof cargarAuditoria === 'function') {
+  if (idSeccion === 'sec-auditoria' && (esSuperUsuario() || esCapturista()) && typeof cargarAuditoria === 'function') {
     cargarAuditoria();
   }
-  if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
+  if (idSeccion === 'sec-usuarios' && esSuperUsuario()) {
+    if (typeof inicializarChipsZonasAuditoriaUsuarios === 'function') {
+      inicializarChipsZonasAuditoriaUsuarios();
+    }
+    cargarUsuarios();
+  }
 }
 
 // ==========================================
@@ -1299,7 +1308,10 @@ function iniciarSesionUI() {
   if (esSuperUsuario()) {
     document.getElementById('sidebar-rol-usuario').textContent = 'SUPER USUARIO · ADMIN';
   } else if (esCapturista()) {
-    document.getElementById('sidebar-rol-usuario').textContent = 'CAPTURISTA · SOLO CAPTURA';
+    const zonasAud = String(usuarioActual.zonas_auditoria || '').trim();
+    document.getElementById('sidebar-rol-usuario').textContent = zonasAud
+      ? `CAPTURISTA · AUDITORÍA (Z: ${zonasAud})`
+      : 'CAPTURISTA · CAPTURA Y AUDITORÍA';
   } else if (esPaseLista()) {
     const repTxt = usuarioActual.tipo_representacion ? ` (${usuarioActual.tipo_representacion})` : '';
     document.getElementById('sidebar-rol-usuario').textContent = `RC${repTxt} · Sec. ${usuarioActual.seccion_asignada || 'Sin asignar'}`;
@@ -1358,6 +1370,8 @@ function iniciarSesionUI() {
   const menuAuditoria = document.getElementById('menu-auditoria');
   if (!esSuperUsuario()) {
     if (menuUsuarios) menuUsuarios.classList.add('oculto');
+  }
+  if (!esSuperUsuario() && !esCapturista()) {
     if (menuAuditoria) menuAuditoria.classList.add('oculto');
   }
 
@@ -1383,7 +1397,7 @@ function iniciarSesionUI() {
     });
     navegarA('sec-mi-zona', `Mi Zona · Zona ${usuarioActual.zona_asignada || ''}`);
   } else if (esCapturista()) {
-    const vistasCapturista = new Set(['sec-simpatizantes', 'sec-promotores']);
+    const vistasCapturista = new Set(['sec-simpatizantes', 'sec-promotores', 'sec-auditoria']);
     document.querySelectorAll('#sidebar-menu .menu-item').forEach(btn => {
       if (!vistasCapturista.has(btn.dataset.vista)) btn.classList.add('oculto');
     });

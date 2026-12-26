@@ -152,6 +152,37 @@
   </div>
 
   <!-- ==========================================
+       VISTA PÚBLICA 3 (SIN LOGIN): UBICACIÓN DE ESTRUCTURA PRINCIPAL (?ubicar-estructura=TOKEN)
+       ========================================== -->
+  <div id="vista-publica-estructura" class="publico-wrap oculto">
+    <div class="publico-card">
+      <div class="publico-header">
+        <span class="login-badge">CUNDUACÁN 2027 · ESTRUCTURA TERRITORIAL</span>
+        <h1 id="pub-est-nombre">Cargando registro...</h1>
+        <p id="pub-est-detalle">Confirmación de punto territorial</p>
+      </div>
+
+      <div id="pub-est-error" class="alerta-ine oculto"></div>
+
+      <div id="pub-est-contenido" class="oculto" style="text-align:center;">
+        <div id="pub-est-ya-ubicado" class="alerta-ine oculto" style="text-align:left;"></div>
+        <p style="font-size:0.9rem; color:#374151; margin-bottom:16px; line-height:1.5;">
+          Presiona el botón para registrar tu ubicación actual en el mapa de la estructura territorial. Cuando tu navegador solicite el permiso, selecciona <strong>Permitir</strong>.
+        </p>
+        <button type="button" id="btn-pub-est-enviar" class="btn btn-morado btn-bloque" style="padding:13px 18px; font-size:1rem;" onclick="enviarUbicacionEstructuraPublica()">
+          📍 Registrar mi ubicación actual
+        </button>
+      </div>
+
+      <div id="pub-est-exito" class="publico-exito oculto">
+        <div class="publico-exito-icono">✓</div>
+        <h3>¡Ubicación registrada!</h3>
+        <p id="pub-est-exito-detalle">Tu punto territorial ya quedó guardado en el mapa de Cunduacán 2027.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
        VISTA LOGIN
        ========================================== -->
   <div id="vista-login" class="login-wrap">
@@ -190,6 +221,31 @@
         </div>
         <button type="submit" class="btn btn-morado btn-bloque">Guardar Contraseña</button>
       </form>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MODAL ASIGNACIÓN DE ZONAS A AUDITAR PARA CAPTURISTA (ADMIN)
+       ========================================== -->
+  <div id="modal-zonas-auditoria-usuario" class="modal-overlay oculto no-print" onclick="if (event.target === this) cerrarModalZonasAuditoriaUsuario()">
+    <div class="modal-card" style="max-width:560px; width:95%;">
+      <div class="card-header-flex" style="margin-bottom:10px;">
+        <div>
+          <h3 id="mod-zau-titulo" style="margin:0; color:var(--morado-oscuro);">🛡️ Zonas a Auditar</h3>
+          <small id="mod-zau-subtitulo" style="color:#6b7280; font-size:0.82rem;">Selecciona las zonas que podrá auditar este capturista.</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-gris" onclick="cerrarModalZonasAuditoriaUsuario()">✕</button>
+      </div>
+      <input type="hidden" id="mod-zau-usuario-id" />
+      <div style="font-size:0.84rem; margin-bottom:6px;">
+        Zonas seleccionadas: <strong id="mod-zau-seleccionadas" style="color:var(--morado-principal);">Ninguna</strong>
+      </div>
+      <div id="mod-zau-grid" class="grid-chips-secciones"></div>
+      <div class="campo-acciones" style="margin-top:14px; justify-content:flex-end;">
+        <button type="button" class="btn btn-sm btn-gris" onclick="limpiarZonasModalAuditoriaUsuario()">Limpiar</button>
+        <button type="button" class="btn btn-gris" onclick="cerrarModalZonasAuditoriaUsuario()">Cancelar</button>
+        <button type="button" class="btn btn-morado" onclick="guardarZonasAuditoriaUsuario()">💾 Guardar Zonas</button>
+      </div>
     </div>
   </div>
 
@@ -449,7 +505,7 @@
       </section>
 
       <!-- ==========================================
-           1B. AVANCE POR PROMOTOR
+           1B. AVANCE POR PROMOTOR (EXCLUSIVO DÍA DE LA ELECCIÓN)
            ========================================== -->
       <section id="sec-avance-promotores" class="vista-seccion oculto">
         <div class="grid-kpi">
@@ -631,7 +687,6 @@
            3. PASE DE LISTA, APERTURA DE CASILLA Y REGISTRO DE VOTO EXTERNO
            ========================================== -->
       <section id="sec-pase-lista" class="vista-seccion oculto">
-        <!-- PASO 1 (BLOQUEANTE PARA RC / PASE_LISTA HASTA COMPLETAR APERTURA DE CASILLA) -->
         <div id="card-apertura-casilla-pl" class="card oculto" style="border-left: 4px solid var(--morado-principal);">
           <div class="card-header-flex" style="margin-bottom:8px;">
             <div>
@@ -705,7 +760,6 @@
           <div id="pl-ap-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BANNER ACTIVO DE CASILLA ABIERTA + PESTAÑAS OPERATIVAS -->
         <div id="card-barra-casilla-activa" class="card oculto" style="border-left: 4px solid #15803d; margin-bottom:14px;">
           <div class="card-header-flex" style="margin-bottom:10px;">
             <div>
@@ -721,7 +775,6 @@
           </div>
         </div>
 
-        <!-- BLOQUE OPERATIVO PRINCIPAL DE PASE DE LISTA -->
         <div id="pl-bloque-operativo">
           <div id="pl-kpi-grid" class="grid-kpi">
             <div class="kpi-card">
@@ -814,7 +867,6 @@
           </div>
         </div>
 
-        <!-- BLOQUE DE INCIDENCIAS EN LA CASILLA DEL OPERADOR -->
         <div id="pl-bloque-incidencia" class="card oculto no-print" style="border-left: 4px solid #dc2626;">
           <h3>🚨 Reportar Incidencia de Esta Casilla</h3>
           <form id="form-pl-incidencia" class="form-grid" autocomplete="off" onsubmit="guardarIncidenciaDesdeOperador(event)">
@@ -861,7 +913,6 @@
           <div id="pl-inc-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BLOQUE DE CIERRE DE CASILLA, CANCELACIÓN DE BOLETAS Y CHECKLIST OFICIAL -->
         <div id="pl-bloque-cierre" class="card oculto no-print" style="border-left: 4px solid #7c3aed;">
           <h3 style="margin-bottom:4px;">🔒 Cierre de Casilla y Cancelación de Boletas Sobrantes</h3>
           <p style="font-size:0.84rem; color:#6b7280; margin-bottom:12px;">
@@ -945,7 +996,6 @@
           <div id="pl-cie-estado" class="alerta-ine oculto" style="margin-top:10px;"></div>
         </div>
 
-        <!-- BLOQUE SEPARADO: CAPTURA DE ACTA FINAL Y COMPARATIVA CON PASE DE LISTA -->
         <div id="pl-bloque-acta" class="card oculto no-print" style="border-left: 4px solid #15803d;">
           <h3 style="margin-bottom:4px;">📊 Captura de Acta Final (Escrutinio y Cómputo)</h3>
           <p style="font-size:0.84rem; color:#6b7280; margin-bottom:12px;">
@@ -1885,9 +1935,11 @@
       </section>
 
       <!-- ==========================================
-           5E. AUDITORÍA DE SIMPATIZANTES, ENLACES DE PROMOTORES Y LÍNEAS WHATSAPP
+           5E. AUDITORÍA DE SIMPATIZANTES, ENLACES DE PROMOTORES (DESPLEGABLE 15) Y LÍNEAS WHATSAPP
            ========================================== -->
       <section id="sec-auditoria" class="vista-seccion oculto">
+        <div id="aud-aviso-zonas-capturista" class="alerta-ine oculto"></div>
+
         <div class="grid-kpi">
           <div class="kpi-card">
             <span class="kpi-label">Encuestas Recibidas</span>
@@ -1912,7 +1964,7 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" id="aud-tab-btn-respuestas" class="btn btn-morado" onclick="cambiarTabAuditoria('respuestas')">📋 Respuestas y Folios</button>
-              <button type="button" id="aud-tab-btn-enlaces" class="btn btn-gris" onclick="cambiarTabAuditoria('enlaces')">📲 Enlaces de Promotores</button>
+              <button type="button" id="aud-tab-btn-enlaces" class="btn btn-gris" onclick="cambiarTabAuditoria('enlaces')">📲 Enlaces y Promovidos</button>
               <button type="button" id="aud-tab-btn-lineas" class="btn btn-gris" onclick="cambiarTabAuditoria('lineas')">📱 Líneas WhatsApp</button>
               <button type="button" id="aud-tab-btn-necesidades" class="btn btn-gris" onclick="cambiarTabAuditoria('necesidades')">📊 Necesidades Comunitarias</button>
             </div>
@@ -1958,13 +2010,13 @@
           </div>
         </div>
 
-        <!-- TAB 2: ENLACES PRIVADOS PARA PROMOTORES -->
+        <!-- TAB 2: ENLACES PRIVADOS PARA PROMOTORES + DESPLEGABLE DE SUS 15 PROMOVIDOS -->
         <div id="aud-panel-enlaces" class="oculto">
           <div class="card">
             <div class="card-header-flex">
               <div>
                 <h3 style="margin:0;">Enlaces por Promotor (<span id="aud-contador-promotores">0</span>)</h3>
-                <small style="color:#6b7280; font-size:0.82rem;">Envía al promotor su enlace único para que comparta la encuesta individual a sus promovidos.</small>
+                <small style="color:#6b7280; font-size:0.82rem;">Haz clic en la fila de cualquier promotor para desplegar sus promovidos y ver el estatus de auditoría de cada uno.</small>
               </div>
             </div>
 
@@ -1978,7 +2030,7 @@
                 <thead>
                   <tr>
                     <th>Sección</th>
-                    <th>Promotor</th>
+                    <th>Promotor (Clic para desplegar sus promovidos)</th>
                     <th>Teléfono</th>
                     <th>Avance Auditoría</th>
                     <th class="no-print">Acciones</th>
@@ -1990,12 +2042,12 @@
           </div>
         </div>
 
-        <!-- TAB 3: CONFIGURACIÓN DE LÍNEAS WHATSAPP BUSINESS -->
+        <!-- TAB 3: CONFIGURACIÓN DE LÍNEAS WHATSAPP BUSINESS (ADMIN Y CAPTURISTA) -->
         <div id="aud-panel-lineas" class="oculto">
-          <div class="card">
+          <div id="card-aud-config-general" class="card">
             <div class="card-header-flex">
               <div>
-                <h3 style="margin:0;">📱 Configuración de WhatsApp Business (Opcional)</h3>
+                <h3 style="margin:0;">📱 Configuración General de WhatsApp Business (Admin)</h3>
                 <small style="color:#6b7280; font-size:0.82rem;">Mientras esté desactivado o sin números, la encuesta se guarda en el sistema sin abrir WhatsApp. Habilítalo cuando tengas tus líneas listas.</small>
               </div>
             </div>
@@ -2006,12 +2058,12 @@
                   <input type="checkbox" id="aud-cfg-wa-habilitado" />
                   <span>
                     <strong>Activar envío final a WhatsApp Business</strong>
-                    <small style="display:block; color:#6b7280; font-weight:normal;">Al terminar la encuesta, el ciudadano verá el botón para mandar su folio al número asignado.</small>
+                    <small style="display:block; color:#6b7280; font-weight:normal;">Al terminar la encuesta, el ciudadano verá el botón para mandar su folio a la línea asignada a su zona.</small>
                   </span>
                 </label>
               </div>
               <div class="campo">
-                <label for="aud-cfg-modo-reparto">Modo de reparto entre líneas</label>
+                <label for="aud-cfg-modo-reparto">Modo de reparto entre líneas generales</label>
                 <select id="aud-cfg-modo-reparto">
                   <option value="ROTACION">Rotación automática (reparto equitativo)</option>
                   <option value="ZONAS">Por rango de zonas (ej. Zonas 1–10 / 11–20)</option>
@@ -2025,21 +2077,22 @@
           </div>
 
           <div class="card">
-            <h3 style="margin-bottom:12px;">Agregar Línea de WhatsApp Business</h3>
+            <h3 id="aud-titulo-form-linea" style="margin-bottom:8px;">Agregar Línea de WhatsApp Business</h3>
+            <div id="aud-info-linea-capturista" class="alerta-ine oculto" style="margin-bottom:12px;"></div>
             <form id="form-aud-linea" class="form-grid" autocomplete="off">
-              <div class="campo">
+              <div id="grupo-aud-lin-nombre" class="campo">
                 <label for="aud-lin-nombre">Operador / Etiqueta *</label>
                 <input type="text" id="aud-lin-nombre" required autocomplete="off" placeholder="EJ. LINEA 1 · AUDITORIA CENTRO" />
               </div>
               <div class="campo">
-                <label for="aud-lin-telefono">Número WhatsApp (10 dígitos) *</label>
+                <label for="aud-lin-telefono">Número WhatsApp Business (10 dígitos) *</label>
                 <input type="tel" id="aud-lin-telefono" maxlength="10" required autocomplete="off" placeholder="9141234567" />
               </div>
-              <div class="campo">
+              <div id="grupo-aud-lin-zona-ini" class="campo">
                 <label for="aud-lin-zona-ini">Zona Inicio (1–20)</label>
                 <input type="number" id="aud-lin-zona-ini" min="1" max="20" value="1" />
               </div>
-              <div class="campo">
+              <div id="grupo-aud-lin-zona-fin" class="campo">
                 <label for="aud-lin-zona-fin">Zona Fin (1–20)</label>
                 <input type="number" id="aud-lin-zona-fin" min="1" max="20" value="20" />
               </div>
@@ -2053,9 +2106,9 @@
               <table>
                 <thead>
                   <tr>
-                    <th>Operador / Etiqueta</th>
+                    <th>Operador / Usuario</th>
                     <th>Número</th>
-                    <th>Zonas</th>
+                    <th>Zonas Cubiertas</th>
                     <th>Folios Asignados</th>
                     <th>Estado</th>
                     <th class="no-print">Acciones</th>
@@ -2113,7 +2166,7 @@
             <div class="campo">
               <label for="usu-rol">Rol del Usuario *</label>
               <select id="usu-rol" onchange="toggleCampoSeccionUsuario()">
-                <option value="capturista">capturista (Solo captura)</option>
+                <option value="capturista">capturista (Captura + Auditoría de zonas asignadas)</option>
                 <option value="rc">rc (Representante de Casilla · Pase de Lista)</option>
                 <option value="coord_zona">coord_zona (Solo lectura de su zona + mapa)</option>
                 <option value="admin">admin (Super Usuario)</option>
@@ -2133,6 +2186,13 @@
             <div id="grupo-usu-zona" class="campo oculto">
               <label for="usu-zona">Zona Asignada (1 a 20) *</label>
               <select id="usu-zona"></select>
+            </div>
+            <div id="grupo-usu-zonas-auditoria" class="campo campo-completo">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <label>Zonas asignadas para Auditoría (Opcional): <strong id="texto-usu-zonas-auditoria" style="color:var(--morado-principal);">Ninguna</strong></label>
+                <button type="button" id="btn-usu-limpiar-zonas" class="btn btn-sm btn-gris" onclick="limpiarZonasAuditoriaFormUsuario()">Limpiar zonas</button>
+              </div>
+              <div id="grid-usu-zonas-auditoria" class="grid-chips-secciones"></div>
             </div>
             <div class="campo-acciones">
               <button type="submit" class="btn btn-morado">✉️ Crear y Enviar Credenciales</button>

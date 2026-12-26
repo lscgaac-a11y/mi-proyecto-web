@@ -1,5 +1,5 @@
 // ==========================================
-// 4B. ESTRUCTURA PRINCIPAL: BLOQUEO ANTI-DUPLICADOS POR ROL, ZONA, RUTA, SECCIÓN Y GEOLOCALIZACIÓN
+// 4B. ESTRUCTURA PRINCIPAL: BLOQUEO ANTI-DUPLICADOS POR ROL, ZONA, RUTA, SECCIÓN, GEOLOCALIZACIÓN Y ENLACE DE UBICACIÓN
 // ==========================================
 function obtenerZonasOcupadasPorRegional(editId) {
   const ocupadas = new Set();
@@ -555,6 +555,62 @@ function toggleChipSeccion(sec) {
   renderizarChipsSeccionesEstructura();
 }
 
+// ==========================================
+// ENLACE PÚBLICO DE UBICACIÓN PARA INTEGRANTES DE ESTRUCTURA PRINCIPAL
+// ==========================================
+function obtenerEnlaceUbicacionEstructura(reg) {
+  if (!reg || !reg.token_ubicacion) return '';
+  return `${window.location.origin}/?ubicar-estructura=${encodeURIComponent(reg.token_ubicacion)}`;
+}
+
+function pedirUbicacionEstructuraWA(id) {
+  const e = cacheEstructura.find(item => Number(item.id) === Number(id));
+  if (!e) return;
+  const enlace = obtenerEnlaceUbicacionEstructura(e);
+  if (!enlace) {
+    alert('Recarga la lista de estructura para generar el enlace de ubicación de este integrante.');
+    return;
+  }
+
+  const nombre = `${e.nombres || ''} ${e.apellidos || ''}`.trim() || 'integrante';
+  const msg = `Hola ${nombre}, te comparto tu enlace personal de Cunduacán 2027 para registrar tu punto en el mapa de la estructura territorial: ${enlace}`;
+  let tel = String(e.telefono || '').replace(/\D/g, '');
+  if (tel.length === 12 && tel.startsWith('52')) tel = tel.slice(2);
+  if (tel.length === 13 && tel.startsWith('521')) tel = tel.slice(3);
+
+  const urlWA = tel.length === 10
+    ? `https://wa.me/52${tel}?text=${encodeURIComponent(msg)}`
+    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+
+  window.open(urlWA, '_blank', 'noopener,noreferrer');
+}
+
+function copiarEnlaceUbicacionEstructura(id, btnEl) {
+  const e = cacheEstructura.find(item => Number(item.id) === Number(id));
+  if (!e) return;
+  const enlace = obtenerEnlaceUbicacionEstructura(e);
+  if (!enlace) {
+    alert('Recarga la lista de estructura para generar el enlace de ubicación.');
+    return;
+  }
+
+  if (typeof copiarEnlaceTexto === 'function') {
+    copiarEnlaceTexto(enlace, btnEl);
+    return;
+  }
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(enlace).then(() => {
+      if (!btnEl) return;
+      const orig = btnEl.textContent;
+      btnEl.textContent = '✓';
+      setTimeout(() => { btnEl.textContent = orig; }, 1500);
+    }).catch(() => prompt('Copia este enlace de ubicación:', enlace));
+  } else {
+    prompt('Copia este enlace de ubicación:', enlace);
+  }
+}
+
 async function cargarEstructura() {
   const res = await fetch('/api/estructura');
   if (res.ok) {
@@ -643,6 +699,11 @@ function renderizarEstructura() {
       supHtml = `<strong>Ruta:</strong> ${jerarquia.coordRuta?.nombre || '-'}<br><small style="color:#6b7280;"><strong>Zona:</strong> ${jerarquia.coordZona?.nombre || '-'} · <strong>Reg:</strong> ${jerarquia.coordRegional?.nombre || '-'}</small>`;
     }
 
+    const botonesUbicacionHtml = e.token_ubicacion
+      ? `<button type="button" class="btn btn-sm btn-morado" onclick="pedirUbicacionEstructuraWA(${e.id})" title="${tienePin ? 'Enviar enlace para actualizar ubicación por WhatsApp' : 'Enviar enlace de ubicación por WhatsApp'}">📲 ${tienePin ? 'Reubicar' : 'Ubicación'}</button>
+         <button type="button" class="btn btn-sm btn-gris" onclick="copiarEnlaceUbicacionEstructura(${e.id}, this)" title="Copiar enlace de ubicación">🔗</button>`
+      : '';
+
     return `
       <tr>
         <td><strong>${folio}</strong></td>
@@ -661,9 +722,12 @@ function renderizarEstructura() {
         </td>
         <td>${supHtml}</td>
         <td class="no-print">
-          <button type="button" class="btn btn-sm btn-verde" onclick="descargarCedulaPDFPorId(${e.id})" title="Descargar Cédula PDF">📄 Cédula</button>
-          <button type="button" class="btn btn-sm btn-editar" onclick="editarEstructura(${e.id})">Editar</button>
-          <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarEstructura(${e.id})">Eliminar</button>
+          <div style="display:flex; gap:4px; flex-wrap:wrap;">
+            ${botonesUbicacionHtml}
+            <button type="button" class="btn btn-sm btn-verde" onclick="descargarCedulaPDFPorId(${e.id})" title="Descargar Cédula PDF">📄 Cédula</button>
+            <button type="button" class="btn btn-sm btn-editar" onclick="editarEstructura(${e.id})">Editar</button>
+            <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarEstructura(${e.id})">Eliminar</button>
+          </div>
         </td>
       </tr>
     `;

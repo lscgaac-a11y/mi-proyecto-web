@@ -1,15 +1,19 @@
 // ==========================================
-// 7. AUDITORÍA DE SIMPATIZANTES, ENLACES PÚBLICOS Y LÍNEAS WHATSAPP BUSINESS
+// 7. AUDITORÍA DE SIMPATIZANTES, ENLACES PÚBLICOS, UBICACIÓN DE ESTRUCTURA Y LÍNEAS WHATSAPP BUSINESS
 // ==========================================
 let cacheAuditoriaConfig = { wa_habilitado: false, modo_reparto: 'ROTACION' };
+let cacheAuditoriaContexto = { es_admin: false, es_capturista: false, zonas_asignadas: [], total_secciones_asignadas: 0 };
 let cacheAuditoriaLineas = [];
 let cacheAuditoriaRespuestas = [];
 let cacheAuditoriaNecesidades = [];
 let cacheAuditoriaPromotores = [];
+let promotoresAuditoriaExpandidos = new Set();
 let tabAuditoriaActiva = 'respuestas';
 let eventosAuditoriaConfigurados = false;
 let tokenEncuestaPublicaActual = '';
+let tokenEstructuraPublicaActual = '';
 let enviandoEncuestaPublica = false;
+let enviandoUbicacionEstructura = false;
 
 const CLAVE_DEVICE_HASH_AUD = 'cunduacan_aud_device_id_v1';
 
@@ -41,6 +45,16 @@ function mostrarAlertaAuditoria(idCaja, mensaje, tipo = 'info') {
   caja.style.background = st.fondo;
   caja.textContent = mensaje;
   caja.classList.remove('oculto');
+}
+
+function obtenerHeadersAuditoria(incluirJson = false) {
+  const headers = {};
+  if (incluirJson) headers['Content-Type'] = 'application/json';
+  if (typeof usuarioActual !== 'undefined' && usuarioActual) {
+    if (usuarioActual.id) headers['X-User-Id'] = String(usuarioActual.id);
+    if (usuarioActual.rol) headers['X-User-Rol'] = String(usuarioActual.rol);
+  }
+  return headers;
 }
 
 function obtenerOHacerDeviceHash() {
@@ -82,14 +96,104 @@ function copiarEnlaceTexto(texto, btnEl) {
 }
 
 // ==========================================
+// CAPTURA GPS AFINADA CON watchPosition (MEJOR LECTURA HASTA 7.5 SEGUNDOS)
+// ==========================================
+function obtenerCoordenadasAfinadas(duracionMaxMs = 7500, precisionObjetivoM = 25) {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      reject(new Error('NO_SOPORTADO'));
+      return;
+    }
+
+    let watchId = null;
+    let timer = null;
+    let mejorLectura = null;
+    let finalizado = false;
+
+    const limpiar = () => {
+      if (watchId !== null) {
+        try { navigator.geolocation.clearWatch(watchId); } catch (_) {}
+        watchId = null;
+      }
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const concluirOk = (lectura) => {
+      if (finalizado) return;
+      finalizado = true;
+      limpiar();
+      resolve(lectura);
+    };
+
+    const concluirError = (err) => {
+      if (finalizado) return;
+      finalizado = true;
+      limpiar();
+      reject(err || new Error('ERROR_GPS'));
+    };
+
+    timer = setTimeout(() => {
+      if (mejorLectura) {
+        concluirOk(mejorLectura);
+      } else {
+        concluirError(new Error('TIMEOUT_GPS'));
+      }
+    }, duracionMaxMs);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const acc = Math.round(pos.coords.accuracy || 9999);
+        const lectura = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: acc
+        };
+
+        if (!mejorLectura || lectura.accuracy < mejorLectura.accuracy) {
+          mejorLectura = lectura;
+        }
+
+        // Si ya obtuvimos señal precisa de satélite, enviamos de inmediato
+        if (lectura.accuracy <= precisionObjetivoM) {
+          concluirOk(lectura);
+        }
+      },
+      (err) => {
+        // Si el usuario denegó el permiso (code 1), abortar de inmediato
+        if (err && err.code === 1) {
+          concluirError(err);
+          return;
+        }
+        // Si ya tenemos una lectura previa válida y ocurre un fallo temporal, usar la mejor
+        if (mejorLectura) {
+          concluirOk(mejorLectura);
+        } else if (err && err.code === 3) {
+          concluirError(err);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0
+      }
+    );
+  });
+}
+
+// ==========================================
 // DETECCIÓN Y ARRANQUE DE VISTAS PÚBLICAS (SIN LOGIN)
 // ==========================================
 function detectarRutaPublicaAuditoria() {
   const params = new URLSearchParams(window.location.search || '');
   const tokenPromotor = (params.get('promotor') || '').trim();
   const tokenEncuesta = (params.get('encuesta') || '').trim();
+  const tokenEstructura = (params.get('ubicar-estructura') || '').trim();
   if (tokenEncuesta) return { tipo: 'encuesta', token: tokenEncuesta };
   if (tokenPromotor) return { tipo: 'promotor', token: tokenPromotor };
+  if (tokenEstructura) return { tipo: 'estructura', token: tokenEstructura };
   return null;
 }
 
@@ -116,9 +220,129 @@ function inicializarVistaPublicaAuditoria() {
     return true;
   }
 
+  if (ruta.tipo === 'estructura') {
+    const vistaEst = document.getElementById('vista-publica-estructura');
+    if (vistaEst) vistaEst.classList.remove('oculto');
+    cargarVistaPublicaEstructura(ruta.token);
+    return true;
+  }
+
   return false;
 }
 
+// ==========================================
+// VISTA PÚBLICA 3: UBICACIÓN DE INTEGRANTE DE ESTRUCTURA PRINCIPAL
+// ==========================================
+async function cargarVistaPublicaEstructura(token) {
+  tokenEstructuraPublicaActual = token;
+  const nomEl = document.getElementById('pub-est-nombre');
+  const detEl = document.getElementById('pub-est-detalle');
+  const contEl = document.getElementById('pub-est-contenido');
+  const yaUbicEl = document.getElementById('pub-est-ya-ubicado');
+
+  try {
+    const res = await fetch(`/api/publico/estructura-ubicacion/${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (nomEl) nomEl.textContent = 'Enlace no disponible';
+      if (detEl) detEl.textContent = '';
+      mostrarAlertaAuditoria('pub-est-error', data.error || 'No se encontró este enlace de ubicación.', 'error');
+      return;
+    }
+
+    const i = data.integrante || {};
+    if (nomEl) nomEl.textContent = i.nombre_completo || 'Integrante de Estructura';
+    const partes = [i.rol, i.folio, i.zona ? `Zona ${i.zona}` : '', i.ruta ? `Ruta ${i.ruta}` : ''].filter(Boolean);
+    if (detEl) detEl.textContent = partes.join(' · ');
+
+    if (yaUbicEl) {
+      if (data.ya_ubicado) {
+        yaUbicEl.textContent = 'Ya tienes una ubicación registrada en el mapa. Si deseas actualizarla a tu posición actual, presiona el botón de abajo.';
+        yaUbicEl.style.color = '#15803d';
+        yaUbicEl.style.borderLeftColor = '#15803d';
+        yaUbicEl.style.background = '#dcfce7';
+        yaUbicEl.classList.remove('oculto');
+      } else {
+        yaUbicEl.classList.add('oculto');
+      }
+    }
+
+    if (contEl) contEl.classList.remove('oculto');
+  } catch (err) {
+    console.error('Error cargando vista pública de estructura:', err);
+    if (nomEl) nomEl.textContent = 'Error de conexión';
+    mostrarAlertaAuditoria('pub-est-error', 'No se pudo cargar el enlace. Verifica tu conexión a internet.', 'error');
+  }
+}
+
+async function enviarUbicacionEstructuraPublica() {
+  if (enviandoUbicacionEstructura || !tokenEstructuraPublicaActual) return;
+
+  const btn = document.getElementById('btn-pub-est-enviar');
+  enviandoUbicacionEstructura = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Obteniendo señal precisa...';
+  }
+  mostrarAlertaAuditoria('pub-est-error', '');
+
+  let coords = null;
+  try {
+    coords = await obtenerCoordenadasAfinadas(7500, 25);
+  } catch (geoErr) {
+    enviandoUbicacionEstructura = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📍 Registrar mi ubicación actual';
+    }
+    const esDenegado = geoErr && (geoErr.code === 1 || geoErr.message === 'DENEGADO');
+    const msg = esDenegado
+      ? 'Tu ubicación no se registra si no aceptas el permiso. Acepta el permiso en tu navegador y vuelve a intentarlo.'
+      : 'No se pudo obtener la señal GPS de tu dispositivo. Activa la ubicación e intenta nuevamente.';
+    mostrarAlertaAuditoria('pub-est-error', msg, 'error');
+    return;
+  }
+
+  try {
+    if (btn) btn.textContent = 'Guardando ubicación...';
+    const res = await fetch(`/api/publico/estructura-ubicacion/${encodeURIComponent(tokenEstructuraPublicaActual)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lat: coords.lat,
+        lng: coords.lng,
+        accuracy: coords.accuracy
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      mostrarAlertaAuditoria('pub-est-error', data.error || 'No se pudo guardar tu ubicación.', 'error');
+      return;
+    }
+
+    document.getElementById('pub-est-contenido')?.classList.add('oculto');
+    const exitoEl = document.getElementById('pub-est-exito');
+    const exitoDet = document.getElementById('pub-est-exito-detalle');
+    if (exitoDet) {
+      const secTxt = data.seccion_detectada ? ` (Sección detectada: ${data.seccion_detectada})` : '';
+      exitoDet.textContent = `Gracias ${data.nombre_completo || ''}. Tu ubicación quedó guardada en el mapa territorial${secTxt}.`;
+    }
+    if (exitoEl) exitoEl.classList.remove('oculto');
+  } catch (err) {
+    console.error('Error guardando ubicación de estructura:', err);
+    mostrarAlertaAuditoria('pub-est-error', 'Error de conexión al guardar. Intenta de nuevo.', 'error');
+  } finally {
+    enviandoUbicacionEstructura = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📍 Registrar mi ubicación actual';
+    }
+  }
+}
+
+// ==========================================
+// VISTA PÚBLICA 1 Y 2: PROMOTOR Y ENCUESTA DEL SIMPATIZANTE
+// ==========================================
 async function cargarVistaPublicaPromotor(token) {
   const tituloEl = document.getElementById('pub-prom-nombre');
   const detEl = document.getElementById('pub-prom-detalle');
@@ -255,32 +479,6 @@ function mostrarPantallaExitoEncuesta(folio, waHabilitado, waUrl) {
   }
 }
 
-function obtenerCoordenadasSilenciosas() {
-  return new Promise((resolve, reject) => {
-    if (!('geolocation' in navigator)) {
-      reject(new Error('NO_SOPORTADO'));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          accuracy: Math.round(pos.coords.accuracy || 0)
-        });
-      },
-      (err) => {
-        reject(err || new Error('DENEGADO'));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0
-      }
-    );
-  });
-}
-
 async function enviarEncuestaPublica(e) {
   e.preventDefault();
   if (enviandoEncuestaPublica || !tokenEncuestaPublicaActual) return;
@@ -313,7 +511,7 @@ async function enviarEncuestaPublica(e) {
 
   let coords = null;
   try {
-    coords = await obtenerCoordenadasSilenciosas();
+    coords = await obtenerCoordenadasAfinadas(7500, 25);
   } catch (geoErr) {
     enviandoEncuestaPublica = false;
     if (btnEnviar) {
@@ -365,7 +563,7 @@ async function enviarEncuestaPublica(e) {
 }
 
 // ==========================================
-// PANEL ADMINISTRATIVO DE AUDITORÍA (SOLO ADMIN)
+// PANEL DE AUDITORÍA (ADMIN Y CAPTURISTA CON ZONAS ASIGNADAS)
 // ==========================================
 function configurarFormulariosAuditoria() {
   if (eventosAuditoriaConfigurados) return;
@@ -402,21 +600,83 @@ function cambiarTabAuditoria(tab) {
   });
 }
 
+function aplicarPermisosVistaAuditoria() {
+  const esAdmin = esSuperUsuario();
+  const cardCfgGeneral = document.getElementById('card-aud-config-general');
+  const btnTabLineas = document.getElementById('aud-tab-btn-lineas');
+  const tituloFormLin = document.getElementById('aud-titulo-form-linea');
+  const grpZonaIni = document.getElementById('grupo-aud-lin-zona-ini');
+  const grpZonaFin = document.getElementById('grupo-aud-lin-zona-fin');
+  const inputNomLin = document.getElementById('aud-lin-nombre');
+
+  if (cardCfgGeneral) cardCfgGeneral.classList.toggle('oculto', !esAdmin);
+  if (btnTabLineas) btnTabLineas.textContent = esAdmin ? '📱 Líneas WhatsApp' : '📱 Mi Línea WhatsApp';
+  if (tituloFormLin) {
+    tituloFormLin.textContent = esAdmin
+      ? 'Agregar Línea de WhatsApp Business'
+      : 'Registrar Mi Línea de WhatsApp Business';
+  }
+  if (grpZonaIni) grpZonaIni.classList.toggle('oculto', !esAdmin);
+  if (grpZonaFin) grpZonaFin.classList.toggle('oculto', !esAdmin);
+
+  if (!esAdmin) {
+    const zonas = Array.isArray(cacheAuditoriaContexto.zonas_asignadas) ? cacheAuditoriaContexto.zonas_asignadas : [];
+    if (inputNomLin && !inputNomLin.value) {
+      inputNomLin.value = (usuarioActual?.nombre || usuarioActual?.usuario || '').toUpperCase();
+    }
+    if (zonas.length === 0) {
+      mostrarAlertaAuditoria(
+        'aud-aviso-zonas-capturista',
+        'El administrador aún no te ha asignado zonas para auditar. Solicita al administrador asignar tus zonas en Usuarios y Equipo.',
+        'alerta'
+      );
+      mostrarAlertaAuditoria(
+        'aud-info-linea-capturista',
+        'Cuando el administrador te asigne zonas, podrás registrar aquí tu número de WhatsApp Business.',
+        'alerta'
+      );
+    } else {
+      const zTexto = zonas.map(z => `Zona ${z}`).join(', ');
+      mostrarAlertaAuditoria(
+        'aud-aviso-zonas-capturista',
+        `🛡️ Alcance de auditoría asignado: ${zTexto} (${cacheAuditoriaContexto.total_secciones_asignadas || 0} secciones). Solo ves promotores y encuestas de tu territorio.`,
+        'info'
+      );
+      mostrarAlertaAuditoria(
+        'aud-info-linea-capturista',
+        `Tu número de WhatsApp Business recibirá automáticamente los folios de confirmación de: ${zTexto}.`,
+        'ok'
+      );
+    }
+  } else {
+    mostrarAlertaAuditoria('aud-aviso-zonas-capturista', '');
+    mostrarAlertaAuditoria('aud-info-linea-capturista', '');
+  }
+}
+
 async function cargarAuditoria() {
-  if (!esSuperUsuario()) return;
+  if (!esSuperUsuario() && !esCapturista()) return;
   configurarFormulariosAuditoria();
+
+  const headers = obtenerHeadersAuditoria(false);
 
   try {
     const [cfgRes, resumenRes, promsRes] = await Promise.all([
-      fetch('/api/auditoria/config'),
-      fetch('/api/auditoria/resumen'),
-      fetch('/api/auditoria/promotores-enlaces')
+      fetch('/api/auditoria/config', { headers }),
+      fetch('/api/auditoria/resumen', { headers }),
+      fetch('/api/auditoria/promotores-enlaces', { headers })
     ]);
 
     if (cfgRes.ok) {
       const cfgData = await cfgRes.json();
       cacheAuditoriaConfig = cfgData.config || { wa_habilitado: false, modo_reparto: 'ROTACION' };
       cacheAuditoriaLineas = Array.isArray(cfgData.lineas) ? cfgData.lineas : [];
+      cacheAuditoriaContexto = cfgData.contexto || {
+        es_admin: esSuperUsuario(),
+        es_capturista: esCapturista(),
+        zonas_asignadas: [],
+        total_secciones_asignadas: 0
+      };
     }
     if (resumenRes.ok) {
       const resData = await resumenRes.json();
@@ -433,6 +693,7 @@ async function cargarAuditoria() {
     if (chkWa) chkWa.checked = Boolean(cacheAuditoriaConfig.wa_habilitado);
     if (selModo) selModo.value = cacheAuditoriaConfig.modo_reparto || 'ROTACION';
 
+    aplicarPermisosVistaAuditoria();
     actualizarKPIsAuditoria();
     renderizarRespuestasAuditoria();
     renderizarEnlacesPromotoresAuditoria();
@@ -460,13 +721,21 @@ function actualizarKPIsAuditoria() {
   if (elAle) elAle.textContent = alertas;
   if (elLin) elLin.textContent = lineasActivas;
   if (elWaEst) {
-    elWaEst.textContent = cacheAuditoriaConfig.wa_habilitado && lineasActivas > 0
-      ? `Activo (${cacheAuditoriaConfig.modo_reparto === 'ZONAS' ? 'Por zonas' : 'Rotación'})`
-      : 'Desactivado (solo web)';
+    if (cacheAuditoriaConfig.wa_habilitado) {
+      elWaEst.textContent = lineasActivas > 0
+        ? (esSuperUsuario()
+            ? `Activo (${cacheAuditoriaConfig.modo_reparto === 'ZONAS' ? 'Por zonas' : 'Rotación'})`
+            : 'Tu línea activa')
+        : 'Activo (sin línea registrada)';
+    } else {
+      elWaEst.textContent = 'Desactivado por admin (solo web)';
+    }
   }
 }
 
 function traducirAlertaAuditoria(codigo) {
+  if (codigo === 'TELEFONO_DE_PROMOTOR') return '🚨 Tel. pertenece a promotor';
+  if (codigo === 'BAJA_PRECISION_GPS') return 'GPS baja precisión (>150m)';
   if (codigo === 'TELEFONO_DISTINTO_AL_PADRON') return 'Tel. distinto al padrón';
   if (codigo === 'MISMO_DISPOSITIVO') return 'Mismo dispositivo';
   if (codigo === 'FUERA_DE_CUNDUACAN') return 'GPS fuera de Cunduacán';
@@ -481,13 +750,23 @@ function traducirAlertaAuditoria(codigo) {
 function etiquetaConocePromotor(val) {
   if (val === 'SI_INVITO') return 'Sí, lo invitó';
   if (val === 'CONOZCO_NO_REGISTRO') return 'Lo conoce (no lo registró)';
-  return 'No lo conoce';
+  if (val === 'NO_CONOZCO') return 'No lo conoce';
+  return '-';
 }
 
 function etiquetaApoyaProyecto(val) {
   if (val === 'SI_APOYO') return 'Sí apoya';
   if (val === 'VALORANDO') return 'Valorando';
-  return 'No le interesa';
+  if (val === 'NO_INTERESA') return 'No le interesa';
+  return '-';
+}
+
+function badgeEstadoAuditoria(estado) {
+  if (estado === 'AUDITADO') return '<span class="badge badge-verde">✅ Auditado</span>';
+  if (estado === 'RECHAZADO') return '<span class="badge badge-rojo">❌ Rechazado</span>';
+  if (estado === 'CON_ALERTA') return '<span class="badge badge-rojo">⚠️ Con Alerta</span>';
+  if (estado === 'WEB_RECIBIDA') return '<span class="badge badge-ambar">🟡 Web + GPS</span>';
+  return '<span class="badge badge-morado" style="background:#f3f4f6; color:#4b5563;">Pendiente</span>';
 }
 
 function obtenerRespuestasAuditoriaFiltradas() {
@@ -525,18 +804,16 @@ function renderizarRespuestasAuditoria() {
     return;
   }
 
-  tbody.innerHTML = meta.itemsPagina.map(r => {
-    const badgeEst = r.estado === 'AUDITADO'
-      ? '<span class="badge badge-verde">✅ Auditado</span>'
-      : (r.estado === 'RECHAZADO'
-          ? '<span class="badge badge-rojo">❌ Rechazado</span>'
-          : (r.estado === 'CON_ALERTA'
-              ? '<span class="badge badge-rojo">⚠️ Con Alerta</span>'
-              : '<span class="badge badge-ambar">🟡 Web + GPS</span>'));
+  const esAdmin = esSuperUsuario();
 
+  tbody.innerHTML = meta.itemsPagina.map(r => {
     const alertasHtml = (r.alertas_lista || []).length > 0
       ? (r.alertas_lista || []).map(a => `<span class="alerta-pill">${escaparHTMLAuditoria(traducirAlertaAuditoria(a))}</span>`).join('')
       : '<span style="color:#15803d; font-size:0.78rem; font-weight:600;">✓ Sin alertas</span>';
+
+    const notaPinRetenido = r.estado === 'CON_ALERTA'
+      ? '<div style="font-size:0.72rem; color:#b45309; margin-top:2px;">🔒 Pin retenido fuera del mapa hasta aprobar</div>'
+      : '';
 
     const urlMaps = `https://www.google.com/maps?q=${encodeURIComponent(`${r.lat},${r.lng}`)}`;
     const fechaTxt = r.creado_en
@@ -547,7 +824,7 @@ function renderizarRespuestasAuditoria() {
       <tr>
         <td>
           <strong style="font-family:monospace;">${escaparHTMLAuditoria(r.folio)}</strong><br>
-          ${badgeEst}
+          ${badgeEstadoAuditoria(r.estado)}
           <div style="font-size:0.74rem; color:#6b7280; margin-top:2px;">${fechaTxt}</div>
         </td>
         <td>
@@ -563,9 +840,10 @@ function renderizarRespuestasAuditoria() {
         </td>
         <td style="font-size:0.8rem;">
           <a href="${urlMaps}" target="_blank" rel="noopener noreferrer" style="color:var(--morado-principal); font-weight:700; text-decoration:none;">📍 Ver punto GPS</a>
-          ${r.accuracy_metros ? `<span style="color:#6b7280;"> (±${r.accuracy_metros}m)</span>` : ''}
+          ${r.accuracy_metros ? `<span style="color:${r.accuracy_metros > 150 ? '#b91c1c' : '#6b7280'}; font-weight:${r.accuracy_metros > 150 ? '700' : '400'};"> (±${r.accuracy_metros}m)</span>` : ''}
           ${r.linea_wa_telefono ? `<div style="font-size:0.74rem; color:#6b7280;">Línea WA: ${escaparHTMLAuditoria(r.linea_wa_telefono)}</div>` : ''}
           <div style="margin-top:4px;">${alertasHtml}</div>
+          ${notaPinRetenido}
         </td>
         <td class="no-print">
           <div style="display:flex; gap:5px; flex-wrap:wrap;">
@@ -575,7 +853,9 @@ function renderizarRespuestasAuditoria() {
             ${r.estado !== 'RECHAZADO'
               ? `<button type="button" class="btn btn-sm btn-ambar" onclick="actualizarDictamenAuditoria(${r.id}, 'RECHAZADO')">❌ Rechazar</button>`
               : ''}
-            <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarRespuestaAuditoria(${r.id})" title="Eliminar prueba">🗑️</button>
+            ${esAdmin
+              ? `<button type="button" class="btn btn-sm btn-rojo" onclick="eliminarRespuestaAuditoria(${r.id})" title="Eliminar prueba">🗑️</button>`
+              : ''}
           </div>
         </td>
       </tr>
@@ -589,7 +869,7 @@ async function actualizarDictamenAuditoria(id, nuevoEstado) {
   try {
     const res = await fetch(`/api/auditoria/respuestas/${id}/dictamen`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: obtenerHeadersAuditoria(true),
       body: JSON.stringify({ estado: nuevoEstado, wa_confirmado: nuevoEstado === 'AUDITADO' })
     });
     if (res.ok) {
@@ -604,11 +884,12 @@ async function actualizarDictamenAuditoria(id, nuevoEstado) {
 }
 
 async function eliminarRespuestaAuditoria(id) {
+  if (!esSuperUsuario()) return;
   if (!confirm('¿Eliminar esta respuesta de auditoría? El simpatizante volverá a estado PENDIENTE.')) return;
   try {
     const res = await fetch(`/api/auditoria/respuestas/${id}?rol=admin`, {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json', 'X-User-Rol': 'admin' },
+      headers: obtenerHeadersAuditoria(true),
       body: JSON.stringify({ rol: 'admin' })
     });
     if (res.ok) {
@@ -622,6 +903,19 @@ async function eliminarRespuestaAuditoria(id) {
   }
 }
 
+// ==========================================
+// TAB 2: ENLACES DE PROMOTORES CON DESPLEGABLE DE SUS 15 PROMOVIDOS
+// ==========================================
+function toggleExpandirPromotorAuditoria(promId) {
+  const clave = String(promId);
+  if (promotoresAuditoriaExpandidos.has(clave)) {
+    promotoresAuditoriaExpandidos.delete(clave);
+  } else {
+    promotoresAuditoriaExpandidos.add(clave);
+  }
+  renderizarEnlacesPromotoresAuditoria();
+}
+
 function renderizarEnlacesPromotoresAuditoria() {
   const tbody = document.getElementById('aud-tabla-promotores-body');
   if (!tbody) return;
@@ -631,7 +925,13 @@ function renderizarEnlacesPromotoresAuditoria() {
 
   const filtrados = cacheAuditoriaPromotores.filter(p => {
     if (fSec && !String(p.seccion || '').includes(fSec)) return false;
-    if (fBusq && !`${p.nombre} ${p.localidad || ''}`.toUpperCase().includes(fBusq)) return false;
+    if (fBusq) {
+      const txtProm = `${p.nombre} ${p.localidad || ''} ${p.telefono || ''}`.toUpperCase();
+      const enPromovidos = (p.promovidos || []).some(s =>
+        `${s.nombre || ''} ${s.folio || ''} ${s.telefono || ''}`.toUpperCase().includes(fBusq)
+      );
+      if (!txtProm.includes(fBusq) && !enPromovidos) return false;
+    }
     return true;
   });
 
@@ -641,34 +941,40 @@ function renderizarEnlacesPromotoresAuditoria() {
   const meta = paginarLista('auditoriaPromotores', filtrados, `${fSec}|${fBusq}`);
 
   if (meta.itemsPagina.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#6b7280; padding:16px;">No hay promotores registrados con este filtro.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#6b7280; padding:16px;">No hay promotores disponibles en tu alcance con este filtro.</td></tr>';
     renderizarPaginacion('auditoriaPromotores', tbody, meta);
     return;
   }
 
   tbody.innerHTML = meta.itemsPagina.map(p => {
+    const clave = String(p.id);
+    const estaExpandido = promotoresAuditoriaExpandidos.has(clave);
+    const promovidos = Array.isArray(p.promovidos) ? p.promovidos : [];
     const contestados = Number(p.auditados || 0) + Number(p.web_recibidas || 0) + Number(p.con_alerta || 0);
     const msgWA = `Hola ${p.nombre}, aquí tienes tu enlace personal para enviar la encuesta a tus promovidos de la Sección ${p.seccion}: ${p.enlace_promotor}`;
     const urlWA = p.telefono && p.telefono.length === 10
       ? `https://wa.me/52${p.telefono}?text=${encodeURIComponent(msgWA)}`
       : `https://wa.me/?text=${encodeURIComponent(msgWA)}`;
 
-    return `
-      <tr>
+    const filaPromotor = `
+      <tr class="fila-promotor-click ${estaExpandido ? 'expandida' : ''}" onclick="toggleExpandirPromotorAuditoria(${p.id})">
         <td><span class="badge badge-morado">${escaparHTMLAuditoria(p.seccion)}</span></td>
         <td>
+          <span class="indicador-expandir">${estaExpandido ? '▼' : '▶'}</span>
           <strong>${escaparHTMLAuditoria(p.nombre)}</strong>
-          <div style="font-size:0.78rem; color:#6b7280;">${escaparHTMLAuditoria(p.localidad || '')}</div>
+          <div style="font-size:0.78rem; color:#6b7280; padding-left:20px;">${escaparHTMLAuditoria(p.localidad || '')}</div>
         </td>
         <td>${escaparHTMLAuditoria(p.telefono || '-')}</td>
         <td style="font-size:0.8rem;">
-          <strong>${contestados} / ${p.total || 0}</strong> contestadas
+          <strong>${contestados} / ${p.total || 0}</strong> contestadas (Meta: ${META_SIMPATIZANTES_PROMOTOR})
           <div style="margin-top:3px; display:flex; gap:4px; flex-wrap:wrap;">
             <span class="badge badge-verde">✅ ${p.auditados || 0}</span>
+            ${(p.web_recibidas || 0) > 0 ? `<span class="badge badge-ambar">🟡 ${p.web_recibidas}</span>` : ''}
             ${(p.con_alerta || 0) > 0 ? `<span class="badge badge-rojo">⚠️ ${p.con_alerta}</span>` : ''}
+            ${(p.rechazados || 0) > 0 ? `<span class="badge badge-rojo">❌ ${p.rechazados}</span>` : ''}
           </div>
         </td>
-        <td class="no-print">
+        <td class="no-print" onclick="event.stopPropagation()">
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <a href="${urlWA}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-verde" style="text-decoration:none;">📲 Enviar por WA</a>
             <button type="button" class="btn btn-sm btn-editar" onclick="copiarEnlaceTexto('${escaparHTMLAuditoria(p.enlace_promotor)}', this)">📋 Copiar enlace</button>
@@ -676,20 +982,116 @@ function renderizarEnlacesPromotoresAuditoria() {
         </td>
       </tr>
     `;
+
+    if (!estaExpandido) return filaPromotor;
+
+    const contenidoDetalle = promovidos.length === 0
+      ? '<div class="detalle-vacio">Este promotor aún no tiene simpatizantes vinculados en el padrón.</div>'
+      : `
+        <div class="tabla-wrap">
+          <table class="subtabla-detalle">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Simpatizante</th>
+                <th>Teléfono</th>
+                <th>Estatus Auditoría / Folio</th>
+                <th>GPS / Alertas</th>
+                <th class="no-print">Acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${promovidos.map((s, idx) => {
+                const alertasHtml = (s.alertas_lista || []).length > 0
+                  ? (s.alertas_lista || []).map(a => `<span class="alerta-pill">${escaparHTMLAuditoria(traducirAlertaAuditoria(a))}</span>`).join('')
+                  : (s.respuesta_id ? '<span style="color:#15803d; font-size:0.76rem; font-weight:600;">✓ Sin alertas</span>' : '<span style="color:#9ca3af; font-size:0.76rem;">Sin contestar</span>');
+
+                const gpsHtml = (s.lat !== null && s.lng !== null)
+                  ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(`${s.lat},${s.lng}`)}" target="_blank" rel="noopener noreferrer" style="color:var(--morado-principal); font-weight:700; text-decoration:none; font-size:0.78rem;">📍 GPS${s.accuracy_metros ? ` (±${s.accuracy_metros}m)` : ''}</a>`
+                  : '';
+
+                const msgSimp = `Hola ${s.nombre}, te comparto esta breve encuesta de Cunduacán 2027 para confirmar tu participación: ${s.enlace_encuesta}`;
+                const urlSimpWA = s.telefono && s.telefono.length === 10
+                  ? `https://wa.me/52${s.telefono}?text=${encodeURIComponent(msgSimp)}`
+                  : `https://wa.me/?text=${encodeURIComponent(msgSimp)}`;
+
+                const accionesHtml = s.respuesta_id
+                  ? `<div style="display:flex; gap:4px; flex-wrap:wrap;">
+                       ${s.estado !== 'AUDITADO' ? `<button type="button" class="btn btn-sm btn-verde" onclick="actualizarDictamenAuditoria(${s.respuesta_id}, 'AUDITADO')">✅ Aprobar</button>` : ''}
+                       ${s.estado !== 'RECHAZADO' ? `<button type="button" class="btn btn-sm btn-ambar" onclick="actualizarDictamenAuditoria(${s.respuesta_id}, 'RECHAZADO')">❌ Rechazar</button>` : ''}
+                     </div>`
+                  : (s.enlace_encuesta
+                      ? `<div style="display:flex; gap:4px; flex-wrap:wrap;">
+                           <a href="${urlSimpWA}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-verde" style="text-decoration:none;">📲 Encuesta</a>
+                           <button type="button" class="btn btn-sm btn-gris" onclick="copiarEnlaceTexto('${escaparHTMLAuditoria(s.enlace_encuesta)}', this)">📋</button>
+                         </div>`
+                      : '-');
+
+                return `
+                  <tr>
+                    <td><strong>${idx + 1}</strong></td>
+                    <td>
+                      <strong>${escaparHTMLAuditoria(s.nombre)}</strong>
+                      <div style="font-size:0.74rem; color:#6b7280;">Sec. ${escaparHTMLAuditoria(s.seccion)}${s.localidad ? ` · ${escaparHTMLAuditoria(s.localidad)}` : ''}</div>
+                    </td>
+                    <td style="font-size:0.8rem;">
+                      ${escaparHTMLAuditoria(s.telefono_confirmado || s.telefono || '-')}
+                    </td>
+                    <td>
+                      ${badgeEstadoAuditoria(s.estado)}
+                      ${s.folio ? `<div style="font-family:monospace; font-size:0.75rem; color:#4b5563; margin-top:2px;">${escaparHTMLAuditoria(s.folio)}</div>` : ''}
+                    </td>
+                    <td>
+                      ${gpsHtml}
+                      <div style="margin-top:2px;">${alertasHtml}</div>
+                    </td>
+                    <td class="no-print">${accionesHtml}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+    const filaDetalle = `
+      <tr class="fila-detalle-promotor">
+        <td colspan="5">
+          <div class="panel-detalle-promotor">
+            <div class="panel-detalle-header">
+              <strong>Promovidos de ${escaparHTMLAuditoria(p.nombre)} (${promovidos.length} registrados)</strong>
+              <div class="panel-detalle-badges">
+                <span class="badge badge-verde">Auditados: ${p.auditados || 0}</span>
+                <span class="badge badge-ambar">Web + GPS: ${p.web_recibidas || 0}</span>
+                <span class="badge badge-rojo">Con Alerta: ${p.con_alerta || 0}</span>
+                <span class="badge badge-morado">Pendientes: ${Math.max(0, promovidos.length - contestados - Number(p.rechazados || 0))}</span>
+              </div>
+            </div>
+            ${contenidoDetalle}
+          </div>
+        </td>
+      </tr>
+    `;
+
+    return filaPromotor + filaDetalle;
   }).join('');
 
   renderizarPaginacion('auditoriaPromotores', tbody, meta);
 }
 
+// ==========================================
+// TAB 3: LÍNEAS WHATSAPP BUSINESS (ADMIN Y CAPTURISTA)
+// ==========================================
 async function guardarConfigAuditoria(e) {
   e.preventDefault();
+  if (!esSuperUsuario()) return;
   const waHabilitado = Boolean(document.getElementById('aud-cfg-wa-habilitado')?.checked);
   const modoReparto = document.getElementById('aud-cfg-modo-reparto')?.value || 'ROTACION';
 
   try {
     const res = await fetch('/api/auditoria/config', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: obtenerHeadersAuditoria(true),
       body: JSON.stringify({ wa_habilitado: waHabilitado, modo_reparto: modoReparto })
     });
     const data = await res.json().catch(() => ({}));
@@ -724,7 +1126,7 @@ async function agregarLineaWhatsAppAuditoria(e) {
   try {
     const res = await fetch('/api/auditoria/lineas', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: obtenerHeadersAuditoria(true),
       body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
@@ -733,8 +1135,8 @@ async function agregarLineaWhatsAppAuditoria(e) {
       return;
     }
     document.getElementById('form-aud-linea')?.reset();
-    document.getElementById('aud-lin-zona-ini').value = '1';
-    document.getElementById('aud-lin-zona-fin').value = '20';
+    if (document.getElementById('aud-lin-zona-ini')) document.getElementById('aud-lin-zona-ini').value = '1';
+    if (document.getElementById('aud-lin-zona-fin')) document.getElementById('aud-lin-zona-fin').value = '20';
     mostrarAlertaAuditoria('aud-estado-lineas', '✓ Línea de WhatsApp Business agregada correctamente.', 'ok');
     await cargarAuditoria();
   } catch {
@@ -746,7 +1148,7 @@ async function toggleLineaWhatsAppAuditoria(id, activa) {
   try {
     const res = await fetch(`/api/auditoria/lineas/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: obtenerHeadersAuditoria(true),
       body: JSON.stringify({ activa: Boolean(activa) })
     });
     if (res.ok) await cargarAuditoria();
@@ -758,7 +1160,10 @@ async function toggleLineaWhatsAppAuditoria(id, activa) {
 async function eliminarLineaWhatsAppAuditoria(id) {
   if (!confirm('¿Eliminar esta línea de WhatsApp Business?')) return;
   try {
-    const res = await fetch(`/api/auditoria/lineas/${id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/auditoria/lineas/${id}`, {
+      method: 'DELETE',
+      headers: obtenerHeadersAuditoria(false)
+    });
     if (res.ok) await cargarAuditoria();
   } catch (err) {
     console.error('Error eliminando línea WA:', err);
@@ -770,27 +1175,40 @@ function renderizarLineasAuditoria() {
   if (!tbody) return;
 
   if (cacheAuditoriaLineas.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#6b7280; padding:14px;">Aún no has registrado líneas de WhatsApp Business. Puedes agregarlas cuando las tengas listas.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#6b7280; padding:14px;">Aún no hay líneas de WhatsApp Business registradas.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = cacheAuditoriaLineas.map(l => `
-    <tr>
-      <td><strong>${escaparHTMLAuditoria(l.nombre_operador)}</strong></td>
-      <td style="font-family:monospace;">${escaparHTMLAuditoria(l.telefono)}</td>
-      <td>Zonas ${l.zona_inicio} – ${l.zona_fin}</td>
-      <td><span class="badge badge-morado">${l.total_asignados || 0}</span></td>
-      <td>${l.activa ? '<span class="badge badge-verde">Activa</span>' : '<span class="badge badge-ambar">Pausada</span>'}</td>
-      <td class="no-print">
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm ${l.activa ? 'btn-gris' : 'btn-verde'}" onclick="toggleLineaWhatsAppAuditoria(${l.id}, ${!l.activa})">
-            ${l.activa ? 'Pausar' : 'Activar'}
-          </button>
-          <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarLineaWhatsAppAuditoria(${l.id})">Eliminar</button>
-        </div>
-      </td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = cacheAuditoriaLineas.map(l => {
+    const zonasTexto = l.owner_zonas_auditoria || l.zonas_asignadas
+      ? `Zonas: ${l.owner_zonas_auditoria || l.zonas_asignadas}`
+      : `Zonas ${l.zona_inicio} – ${l.zona_fin}`;
+
+    const ownerBadge = l.owner_usuario
+      ? `<div style="font-size:0.74rem; color:#6b7280;">Capturista: <strong>${escaparHTMLAuditoria(l.owner_usuario)}</strong></div>`
+      : '<div style="font-size:0.74rem; color:#6b7280;">Línea general (Admin)</div>';
+
+    return `
+      <tr>
+        <td>
+          <strong>${escaparHTMLAuditoria(l.nombre_operador)}</strong>
+          ${ownerBadge}
+        </td>
+        <td style="font-family:monospace;">${escaparHTMLAuditoria(l.telefono)}</td>
+        <td>${escaparHTMLAuditoria(zonasTexto)}</td>
+        <td><span class="badge badge-morado">${l.total_asignados || 0}</span></td>
+        <td>${l.activa ? '<span class="badge badge-verde">Activa</span>' : '<span class="badge badge-ambar">Pausada</span>'}</td>
+        <td class="no-print">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm ${l.activa ? 'btn-gris' : 'btn-verde'}" onclick="toggleLineaWhatsAppAuditoria(${l.id}, ${!l.activa})">
+              ${l.activa ? 'Pausar' : 'Activar'}
+            </button>
+            <button type="button" class="btn btn-sm btn-rojo" onclick="eliminarLineaWhatsAppAuditoria(${l.id})">Eliminar</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
 }
 
 function renderizarNecesidadesAuditoria() {

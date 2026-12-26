@@ -572,26 +572,135 @@ async function obtenerZonaDeSeccion(seccion) {
   return null;
 }
 
+async function obtenerSeccionesDeZonas(zonasArr) {
+  const setSecs = new Set();
+  if (!Array.isArray(zonasArr) || zonasArr.length === 0) return setSecs;
+
+  const [cfgRes, estRes] = await Promise.all([
+    pool.query('SELECT zona, rutas, secciones, detalle_rutas FROM configuracion_zonas WHERE zona = ANY($1::int[])', [zonasArr]),
+    pool.query('SELECT zona, seccion FROM estructura WHERE zona = ANY($1::int[])', [zonasArr])
+  ]);
+
+  cfgRes.rows.forEach(row => {
+    parsearDetalleRutasFila(row).forEach(item => {
+      item.secciones.forEach(s => setSecs.add(normalizarSeccion(s)));
+    });
+  });
+
+  estRes.rows.forEach(row => {
+    String(row.seccion || '').split(',').map(normalizarSeccion).filter(Boolean).forEach(s => setSecs.add(s));
+  });
+
+  return setSecs;
+}
+
+// Resuelve permisos y alcance territorial del solicitante en Auditoría (admin o capturista)
+async function obtenerContextoAuditoriaUsuario(req) {
+  const idRaw = req.headers['x-user-id'] ?? req.query.usuario_id ?? (req.body && req.body.usuario_id);
+  const rolRaw = String(req.headers['x-user-rol'] ?? req.query.rol ?? (req.body && req.body.rol) ?? '').trim().toLowerCase();
+
+  const idNum = Number(idRaw);
+  if (idNum > 0) {
+    const uRes = await pool.query(
+      'SELECT id, nombre, usuario, rol, zonas_auditoria FROM usuarios WHERE id = $1 LIMIT 1',
+      [idNum]
+    );
+    if (uRes.rows.length > 0) {
+      const u = uRes.rows[0];
+      if (u.rol === 'admin') {
+        return {
+          permitido: true,
+          esAdmin: true,
+          esCapturista: false,
+          usuario: u,
+          zonasAsignadas: [],
+          seccionesPermitidas: null
+        };
+      }
+      if (u.rol === 'capturista') {
+        const zonasArr = normalizarListaZonas(u.zonas_auditoria, null);
+        const seccionesSet = await obtenerSeccionesDeZonas(zonasArr);
+        return {
+          permitido: true,
+          esAdmin: false,
+          esCapturista: true,
+          usuario: u,
+          zonasAsignadas: zonasArr,
+          seccionesPermitidas: seccionesSet
+        };
+      }
+      return { permitido: false, esAdmin: false, esCapturista: false, usuario: u, zonasAsignadas: [], seccionesPermitidas: new Set() };
+    }
+  }
+
+  // Compatibilidad con llamadas antiguas de admin sin x-user-id
+  if (rolRaw === 'admin') {
+    return {
+      permitido: true,
+      esAdmin: true,
+      esCapturista: false,
+      usuario: { id: null, rol: 'admin', usuario: 'admin' },
+      zonasAsignadas: [],
+      seccionesPermitidas: null
+    };
+  }
+
+  return {
+    permitido: false,
+    esAdmin: false,
+    esCapturista: false,
+    usuario: null,
+    zonasAsignadas: [],
+    seccionesPermitidas: new Set()
+  };
+}
+
 async function seleccionarLineaWhatsAppParaAuditoria(seccion) {
   const cfgRes = await pool.query('SELECT wa_habilitado, modo_reparto FROM auditoria_config WHERE id = 1');
   const cfg = cfgRes.rows[0] || { wa_habilitado: false, modo_reparto: 'ROTACION' };
   if (!cfg.wa_habilitado) return null;
 
-  const lineasRes = await pool.query(
-    'SELECT * FROM auditoria_lineas_wa WHERE activa = TRUE ORDER BY total_asignados ASC, id ASC'
-  );
+  const lineasRes = await pool.query(`
+    SELECT l.*, u.zonas_auditoria AS owner_zonas_auditoria
+    FROM auditoria_lineas_wa l
+    LEFT JOIN usuarios u ON u.id = l.usuario_id
+    WHERE l.activa = TRUE
+    ORDER BY l.total_asignados ASC, l.id ASC
+  `);
   const lineas = lineasRes.rows;
   if (lineas.length === 0) return null;
 
+  const zonaNum = await obtenerZonaDeSeccion(seccion);
   let elegida = null;
-  if (cfg.modo_reparto === 'ZONAS') {
-    const zonaNum = await obtenerZonaDeSeccion(seccion);
-    if (zonaNum) {
-      elegida = lineas.find(
-        l => zonaNum >= Number(l.zona_inicio || 1) && zonaNum <= Number(l.zona_fin || 20)
-      );
+
+  // Prioridad 1: Línea activa de algún capturista asignado a esa zona
+  if (zonaNum) {
+    const lineasCapturistaZona = lineas.filter(l => {
+      if (!l.usuario_id) return false;
+      const zonasCap = normalizarListaZonas(l.owner_zonas_auditoria || l.zonas_asignadas, null);
+      return zonasCap.includes(zonaNum);
+    });
+    if (lineasCapturistaZona.length > 0) {
+      elegida = lineasCapturistaZona[0];
     }
   }
+
+  // Prioridad 2: Líneas generales de admin (por rango de zonas o rotación)
+  if (!elegida) {
+    const lineasGenerales = lineas.filter(l => !l.usuario_id);
+    if (lineasGenerales.length > 0) {
+      if (cfg.modo_reparto === 'ZONAS' && zonaNum) {
+        elegida = lineasGenerales.find(
+          l => zonaNum >= Number(l.zona_inicio || 1) && zonaNum <= Number(l.zona_fin || 20)
+        ) || null;
+      }
+      if (!elegida) {
+        elegida = lineasGenerales[0];
+      }
+    }
+  }
+
+  // Respaldo final: cualquier línea activa
   if (!elegida) {
     elegida = lineas[0];
   }
@@ -784,6 +893,16 @@ async function asegurarTokensAuditoria() {
       [generarTokenSeguro(), row.id]
     );
   }
+
+  const estSinToken = await pool.query(
+    "SELECT id FROM estructura WHERE token_ubicacion IS NULL OR token_ubicacion = ''"
+  );
+  for (const row of estSinToken.rows) {
+    await pool.query(
+      'UPDATE estructura SET token_ubicacion = $1 WHERE id = $2',
+      [generarTokenSeguro(), row.id]
+    );
+  }
 }
 
 function limpiarDireccionINE(dir) {
@@ -841,11 +960,13 @@ async function generarRapidoConReintentos(ai, solicitud, maxIntentos = 3) {
 }
 
 // ==========================================
-// AUDITORÍA DE SIMPATIZANTES Y LÍNEAS WHATSAPP: TABLAS POSTGRESQL
+// AUDITORÍA DE SIMPATIZANTES, LÍNEAS WHATSAPP Y UBICACIÓN DE ESTRUCTURA: TABLAS POSTGRESQL
 // ==========================================
 async function inicializarTablasAuditoria() {
   await pool.query(`
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS zonas_auditoria TEXT DEFAULT '';
     ALTER TABLE promotores ADD COLUMN IF NOT EXISTS token_auditoria VARCHAR(64);
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS token_ubicacion VARCHAR(64);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS token_auditoria VARCHAR(64);
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS auditoria_estado VARCHAR(30) DEFAULT 'PENDIENTE';
     ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS auditoria_folio VARCHAR(40) DEFAULT '';
@@ -863,14 +984,19 @@ async function inicializarTablasAuditoria() {
 
     CREATE TABLE IF NOT EXISTS auditoria_lineas_wa (
       id SERIAL PRIMARY KEY,
+      usuario_id INTEGER,
       nombre_operador VARCHAR(120) NOT NULL,
       telefono VARCHAR(20) NOT NULL,
       activa BOOLEAN NOT NULL DEFAULT TRUE,
       zona_inicio INTEGER NOT NULL DEFAULT 1,
       zona_fin INTEGER NOT NULL DEFAULT 20,
+      zonas_asignadas TEXT DEFAULT '',
       total_asignados INTEGER NOT NULL DEFAULT 0,
       creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    ALTER TABLE auditoria_lineas_wa ADD COLUMN IF NOT EXISTS usuario_id INTEGER;
+    ALTER TABLE auditoria_lineas_wa ADD COLUMN IF NOT EXISTS zonas_asignadas TEXT DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS auditoria_respuestas (
       id SERIAL PRIMARY KEY,
@@ -901,8 +1027,10 @@ async function inicializarTablasAuditoria() {
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_prom_token_aud ON promotores(token_auditoria) WHERE token_auditoria IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_simp_token_aud ON simpatizantes(token_auditoria) WHERE token_auditoria IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_est_token_ubic ON estructura(token_ubicacion) WHERE token_ubicacion IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_aud_resp_seccion ON auditoria_respuestas(seccion);
     CREATE INDEX IF NOT EXISTS idx_aud_resp_estado ON auditoria_respuestas(estado);
+    CREATE INDEX IF NOT EXISTS idx_aud_lineas_usuario ON auditoria_lineas_wa(usuario_id);
   `);
 
   await asegurarTokensAuditoria();
@@ -1011,6 +1139,7 @@ async function inicializarBD() {
       rol VARCHAR(50) NOT NULL DEFAULT 'capturista',
       seccion_asignada VARCHAR(10),
       zona_asignada INTEGER,
+      zonas_auditoria TEXT DEFAULT '',
       tipo_representacion VARCHAR(20),
       requiere_cambio BOOLEAN DEFAULT FALSE
     );
@@ -1019,6 +1148,7 @@ async function inicializarBD() {
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telefono VARCHAR(30);
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo VARCHAR(160);
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS zona_asignada INTEGER;
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS zonas_auditoria TEXT DEFAULT '';
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tipo_representacion VARCHAR(20);
 
     CREATE TABLE IF NOT EXISTS simpatizantes (
@@ -1093,6 +1223,7 @@ async function inicializarBD() {
       lat DOUBLE PRECISION,
       lng DOUBLE PRECISION,
       geo_precision VARCHAR(20) DEFAULT '',
+      token_ubicacion VARCHAR(64),
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
@@ -1110,6 +1241,7 @@ async function inicializarBD() {
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
     ALTER TABLE estructura ADD COLUMN IF NOT EXISTS geo_precision VARCHAR(20) DEFAULT '';
+    ALTER TABLE estructura ADD COLUMN IF NOT EXISTS token_ubicacion VARCHAR(64);
 
     CREATE TABLE IF NOT EXISTS configuracion_zonas (
       zona INTEGER PRIMARY KEY,
@@ -1144,6 +1276,115 @@ async function inicializarBD() {
   await inicializarTablasAuditoria();
   await sincronizarTodaEstructuraASimpatizantes();
 }
+
+// ==========================================
+// ENLACE PÚBLICO (SIN LOGIN): UBICACIÓN DE INTEGRANTES DE ESTRUCTURA PRINCIPAL
+// ==========================================
+app.get('/api/publico/estructura-ubicacion/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 8) {
+      return res.status(404).json({ error: 'Enlace de ubicación no válido.' });
+    }
+
+    const estRes = await pool.query(
+      `SELECT id, folio, rol, zona, zonas, ruta, seccion, seccion_ine, nombres, apellidos, localidad, lat, lng, geo_precision
+       FROM estructura
+       WHERE token_ubicacion = $1
+       LIMIT 1`,
+      [token]
+    );
+    if (estRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Este enlace no existe o ya no está disponible.' });
+    }
+
+    const e = estRes.rows[0];
+    const yaUbicado = e.lat !== null && e.lng !== null && e.lat !== undefined && e.lng !== undefined;
+
+    res.json({
+      ok: true,
+      ya_ubicado: yaUbicado,
+      integrante: {
+        folio: e.folio || construirFolioEstructura(e.rol, e.id),
+        rol: e.rol === 'Coordinador de Sección' ? 'Jefe de Sección' : e.rol,
+        zona: e.zona,
+        zonas: e.zonas || String(e.zona || ''),
+        ruta: e.ruta || null,
+        seccion: e.seccion || '',
+        seccion_ine: e.seccion_ine || '',
+        nombre_completo: `${e.nombres || ''} ${e.apellidos || ''}`.trim(),
+        localidad: e.localidad || '',
+        lat: e.lat ?? null,
+        lng: e.lng ?? null,
+        geo_precision: e.geo_precision || ''
+      }
+    });
+  } catch (err) {
+    console.error('Error GET /api/publico/estructura-ubicacion/:token:', err);
+    res.status(500).json({ error: 'Error al consultar el enlace de ubicación.' });
+  }
+});
+
+app.post('/api/publico/estructura-ubicacion/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 8) {
+      return res.status(404).json({ error: 'Enlace de ubicación no válido.' });
+    }
+
+    const estRes = await pool.query(
+      'SELECT * FROM estructura WHERE token_ubicacion = $1 LIMIT 1',
+      [token]
+    );
+    if (estRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Este enlace no existe o ya no está disponible.' });
+    }
+
+    const lat = normalizarCoordenada(req.body.lat, -90, 90);
+    const lng = normalizarCoordenada(req.body.lng, -180, 180);
+    if (lat === null || lng === null) {
+      return res.status(400).json({
+        codigo: 'PERMISO_REQUERIDO',
+        error: 'Tu ubicación no se registra si no aceptas el permiso solicitado por el navegador.'
+      });
+    }
+
+    const accuracyMetros = Math.max(0, Math.min(99999, Math.round(Number(req.body.accuracy) || 0)));
+    const e = estRes.rows[0];
+
+    const updated = await pool.query(
+      `UPDATE estructura
+       SET lat = $1::double precision, lng = $2::double precision, geo_precision = 'GPS'
+       WHERE id = $3
+       RETURNING *`,
+      [lat, lng, e.id]
+    );
+
+    await pool.query(
+      `UPDATE simpatizantes
+       SET lat = $1::double precision, lng = $2::double precision, geo_precision = 'GPS'
+       WHERE estructura_id = $3`,
+      [lat, lng, e.id]
+    );
+
+    const regFinal = updated.rows[0] || e;
+    const geoCheck = await detectarSeccionPorCoordenadas(lat, lng);
+
+    res.json({
+      ok: true,
+      nombre_completo: `${regFinal.nombres || ''} ${regFinal.apellidos || ''}`.trim(),
+      rol: regFinal.rol,
+      folio: regFinal.folio || construirFolioEstructura(regFinal.rol, regFinal.id),
+      lat,
+      lng,
+      accuracy: accuracyMetros,
+      seccion_detectada: geoCheck.seccionDetectada || ''
+    });
+  } catch (err) {
+    console.error('Error POST /api/publico/estructura-ubicacion/:token:', err);
+    res.status(500).json({ error: 'No se pudo guardar la ubicación. Intenta de nuevo.' });
+  }
+});
 
 // ==========================================
 // AUDITORÍA PÚBLICA (SIN LOGIN): ENLACE DE PROMOTOR Y ENCUESTA DE SIMPATIZANTE
@@ -1342,11 +1583,24 @@ app.post('/api/publico/encuesta/:token', async (req, res) => {
     const deviceHash = String(req.body.device_hash || '').trim().slice(0, 80);
     const ipOrigen = obtenerIPCliente(req);
 
-    // Validaciones silenciosas anti-fraude (no bloquean el envío, quedan para auditoría)
+    // Validaciones silenciosas anti-fraude (no bloquean el envío, dejan evidencia en Auditoría)
     const alertas = [];
     const telPadron = normalizarTelefono10(s.telefono);
     if (telPadron && telPadron.length === 10 && telPadron !== tel10) {
       alertas.push('TELEFONO_DISTINTO_AL_PADRON');
+    }
+
+    // Alerta roja silenciosa: detectar si el teléfono pertenece a cualquier promotor
+    const promsTelRes = await pool.query(
+      "SELECT id, nombre, telefono FROM promotores WHERE COALESCE(TRIM(telefono), '') <> ''"
+    );
+    const esTelDePromotor = promsTelRes.rows.some(p => normalizarTelefono10(p.telefono) === tel10);
+    if (esTelDePromotor) {
+      alertas.push('TELEFONO_DE_PROMOTOR');
+    }
+
+    if (accuracyMetros > 150) {
+      alertas.push('BAJA_PRECISION_GPS');
     }
 
     if (deviceHash) {
@@ -1413,27 +1667,39 @@ app.post('/api/publico/encuesta/:token', async (req, res) => {
       ]
     );
 
-    // Actualizar ubicación en simpatizantes (y en estructura si está vinculado)
-    await pool.query(
-      `UPDATE simpatizantes SET
-        lat = $1::double precision,
-        lng = $2::double precision,
-        geo_precision = 'GPS',
-        telefono = CASE WHEN COALESCE(TRIM(telefono), '') = '' THEN $3 ELSE telefono END,
-        auditoria_estado = $4,
-        auditoria_folio = $5
-       WHERE id = $6`,
-      [lat, lng, tel10, estadoInicial, folio, s.id]
-    );
-
-    if (s.estructura_id) {
+    // Protección del mapa: solo pintar el pin en simpatizantes si NO hay alertas anti-fraude o de GPS.
+    // Si tiene alertas, se guarda en auditoria_respuestas y solo pasa al mapa cuando alguien presiona "Aprobar".
+    if (alertas.length === 0) {
       await pool.query(
-        `UPDATE estructura SET
-          lat = COALESCE(lat, $1::double precision),
-          lng = COALESCE(lng, $2::double precision),
-          geo_precision = CASE WHEN lat IS NULL THEN 'GPS' ELSE geo_precision END
-         WHERE id = $3`,
-        [lat, lng, s.estructura_id]
+        `UPDATE simpatizantes SET
+          lat = $1::double precision,
+          lng = $2::double precision,
+          geo_precision = 'GPS',
+          telefono = CASE WHEN COALESCE(TRIM(telefono), '') = '' THEN $3 ELSE telefono END,
+          auditoria_estado = $4,
+          auditoria_folio = $5
+         WHERE id = $6`,
+        [lat, lng, tel10, estadoInicial, folio, s.id]
+      );
+
+      if (s.estructura_id) {
+        await pool.query(
+          `UPDATE estructura SET
+            lat = COALESCE(lat, $1::double precision),
+            lng = COALESCE(lng, $2::double precision),
+            geo_precision = CASE WHEN lat IS NULL THEN 'GPS' ELSE geo_precision END
+           WHERE id = $3`,
+          [lat, lng, s.estructura_id]
+        );
+      }
+    } else {
+      await pool.query(
+        `UPDATE simpatizantes SET
+          telefono = CASE WHEN COALESCE(TRIM(telefono), '') = '' THEN $1 ELSE telefono END,
+          auditoria_estado = $2,
+          auditoria_folio = $3
+         WHERE id = $4`,
+        [tel10, estadoInicial, folio, s.id]
       );
     }
 
@@ -1463,17 +1729,44 @@ app.post('/api/publico/encuesta/:token', async (req, res) => {
 });
 
 // ==========================================
-// AUDITORÍA ADMIN: CONFIGURACIÓN, LÍNEAS WHATSAPP, ENLACES Y TABLERO
+// AUDITORÍA (ADMIN Y CAPTURISTA CON ZONAS ASIGNADAS): CONFIG, LÍNEAS WA, ENLACES + 15 PROMOVIDOS Y TABLERO
 // ==========================================
-app.get('/api/auditoria/config', async (_req, res) => {
+app.get('/api/auditoria/config', async (req, res) => {
   try {
-    const [cfgRes, lineasRes] = await Promise.all([
-      pool.query('SELECT wa_habilitado, modo_reparto, actualizado_en FROM auditoria_config WHERE id = 1'),
-      pool.query('SELECT * FROM auditoria_lineas_wa ORDER BY id ASC')
-    ]);
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para acceder al módulo de auditoría.' });
+    }
+
+    const cfgRes = await pool.query('SELECT wa_habilitado, modo_reparto, actualizado_en FROM auditoria_config WHERE id = 1');
+
+    let lineasRes;
+    if (ctx.esAdmin) {
+      lineasRes = await pool.query(`
+        SELECT l.*, u.usuario AS owner_usuario, u.nombre AS owner_nombre, u.zonas_auditoria AS owner_zonas_auditoria
+        FROM auditoria_lineas_wa l
+        LEFT JOIN usuarios u ON u.id = l.usuario_id
+        ORDER BY l.id ASC
+      `);
+    } else {
+      lineasRes = await pool.query(`
+        SELECT l.*, u.usuario AS owner_usuario, u.nombre AS owner_nombre, u.zonas_auditoria AS owner_zonas_auditoria
+        FROM auditoria_lineas_wa l
+        LEFT JOIN usuarios u ON u.id = l.usuario_id
+        WHERE l.usuario_id = $1
+        ORDER BY l.id ASC
+      `, [ctx.usuario.id]);
+    }
+
     res.json({
       config: cfgRes.rows[0] || { wa_habilitado: false, modo_reparto: 'ROTACION' },
-      lineas: lineasRes.rows
+      lineas: lineasRes.rows,
+      contexto: {
+        es_admin: ctx.esAdmin,
+        es_capturista: ctx.esCapturista,
+        zonas_asignadas: ctx.zonasAsignadas,
+        total_secciones_asignadas: ctx.seccionesPermitidas ? ctx.seccionesPermitidas.size : 60
+      }
     });
   } catch (err) {
     console.error('Error GET /api/auditoria/config:', err);
@@ -1483,6 +1776,11 @@ app.get('/api/auditoria/config', async (_req, res) => {
 
 app.patch('/api/auditoria/config', async (req, res) => {
   try {
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.esAdmin) {
+      return res.status(403).json({ error: 'Solo el administrador puede cambiar la configuración general de WhatsApp.' });
+    }
+
     const waHabilitado = Boolean(req.body.wa_habilitado);
     const modoReparto = req.body.modo_reparto === 'ZONAS' ? 'ZONAS' : 'ROTACION';
 
@@ -1502,24 +1800,48 @@ app.patch('/api/auditoria/config', async (req, res) => {
 
 app.post('/api/auditoria/lineas', async (req, res) => {
   try {
-    const nombreOperador = normalizarTexto(req.body.nombre_operador || '');
-    const telefono = normalizarTelefono10(req.body.telefono || '');
-    const zonaInicio = Math.max(1, Math.min(20, Number(req.body.zona_inicio) || 1));
-    const zonaFin = Math.max(zonaInicio, Math.min(20, Number(req.body.zona_fin) || 20));
-    const activa = req.body.activa !== false;
-
-    if (!nombreOperador) {
-      return res.status(400).json({ error: 'Escribe el nombre del operador o etiqueta de la línea.' });
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para agregar líneas de WhatsApp.' });
     }
+
+    const telefono = normalizarTelefono10(req.body.telefono || '');
     if (esTelefonoInvalidoOFalso(telefono)) {
       return res.status(400).json({ error: 'Ingresa un número de WhatsApp Business válido a 10 dígitos.' });
     }
 
+    let nombreOperador = normalizarTexto(req.body.nombre_operador || '');
+    let usuarioId = null;
+    let zonaInicio = Math.max(1, Math.min(20, Number(req.body.zona_inicio) || 1));
+    let zonaFin = Math.max(zonaInicio, Math.min(20, Number(req.body.zona_fin) || 20));
+    let zonasAsignadasTxt = '';
+
+    if (ctx.esCapturista) {
+      if (ctx.zonasAsignadas.length === 0) {
+        return res.status(400).json({
+          error: 'El administrador aún no te ha asignado zonas para auditar.'
+        });
+      }
+      usuarioId = ctx.usuario.id;
+      if (!nombreOperador) {
+        nombreOperador = normalizarTexto(ctx.usuario.nombre || ctx.usuario.usuario || 'CAPTURISTA');
+      }
+      zonaInicio = ctx.zonasAsignadas[0];
+      zonaFin = ctx.zonasAsignadas[ctx.zonasAsignadas.length - 1];
+      zonasAsignadasTxt = ctx.zonasAsignadas.join(', ');
+    } else {
+      if (!nombreOperador) {
+        return res.status(400).json({ error: 'Escribe el nombre del operador o etiqueta de la línea.' });
+      }
+    }
+
+    const activa = req.body.activa !== false;
+
     const inserted = await pool.query(
-      `INSERT INTO auditoria_lineas_wa (nombre_operador, telefono, activa, zona_inicio, zona_fin)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO auditoria_lineas_wa (usuario_id, nombre_operador, telefono, activa, zona_inicio, zona_fin, zonas_asignadas)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [nombreOperador, telefono, activa, zonaInicio, zonaFin]
+      [usuarioId, nombreOperador, telefono, activa, zonaInicio, zonaFin, zonasAsignadasTxt]
     );
     res.status(201).json({ ok: true, linea: inserted.rows[0] });
   } catch (err) {
@@ -1530,15 +1852,31 @@ app.post('/api/auditoria/lineas', async (req, res) => {
 
 app.patch('/api/auditoria/lineas/:id', async (req, res) => {
   try {
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para modificar líneas de WhatsApp.' });
+    }
+
     const id = Number(req.params.id);
-    const activa = Boolean(req.body.activa);
-    const result = await pool.query(
-      'UPDATE auditoria_lineas_wa SET activa = $1 WHERE id = $2 RETURNING *',
-      [activa, id]
-    );
-    if (result.rowCount === 0) {
+    const existenteRes = await pool.query('SELECT * FROM auditoria_lineas_wa WHERE id = $1', [id]);
+    if (existenteRes.rows.length === 0) {
       return res.status(404).json({ error: 'Línea no encontrada.' });
     }
+    const linea = existenteRes.rows[0];
+    if (!ctx.esAdmin && Number(linea.usuario_id) !== Number(ctx.usuario.id)) {
+      return res.status(403).json({ error: 'Solo puedes modificar tu propia línea de WhatsApp.' });
+    }
+
+    const activa = req.body.activa !== undefined ? Boolean(req.body.activa) : Boolean(linea.activa);
+    const telNuevo = req.body.telefono ? normalizarTelefono10(req.body.telefono) : linea.telefono;
+    if (req.body.telefono && esTelefonoInvalidoOFalso(telNuevo)) {
+      return res.status(400).json({ error: 'Ingresa un número válido a 10 dígitos.' });
+    }
+
+    const result = await pool.query(
+      'UPDATE auditoria_lineas_wa SET activa = $1, telefono = $2 WHERE id = $3 RETURNING *',
+      [activa, telNuevo, id]
+    );
     res.json({ ok: true, linea: result.rows[0] });
   } catch (err) {
     console.error('Error PATCH /api/auditoria/lineas/:id:', err);
@@ -1548,7 +1886,22 @@ app.patch('/api/auditoria/lineas/:id', async (req, res) => {
 
 app.delete('/api/auditoria/lineas/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM auditoria_lineas_wa WHERE id = $1', [Number(req.params.id)]);
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para eliminar líneas de WhatsApp.' });
+    }
+
+    const id = Number(req.params.id);
+    const existenteRes = await pool.query('SELECT * FROM auditoria_lineas_wa WHERE id = $1', [id]);
+    if (existenteRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Línea no encontrada.' });
+    }
+    const linea = existenteRes.rows[0];
+    if (!ctx.esAdmin && Number(linea.usuario_id) !== Number(ctx.usuario.id)) {
+      return res.status(403).json({ error: 'Solo puedes eliminar tu propia línea de WhatsApp.' });
+    }
+
+    await pool.query('DELETE FROM auditoria_lineas_wa WHERE id = $1', [id]);
     res.json({ ok: true });
   } catch (err) {
     console.error('Error DELETE /api/auditoria/lineas/:id:', err);
@@ -1558,35 +1911,92 @@ app.delete('/api/auditoria/lineas/:id', async (req, res) => {
 
 app.get('/api/auditoria/promotores-enlaces', async (req, res) => {
   try {
-    await asegurarTokensAuditoria();
-    const [promsRes, simpsRes] = await Promise.all([
-      pool.query('SELECT id, nombre, telefono, seccion, localidad, token_auditoria FROM promotores ORDER BY seccion ASC, nombre ASC'),
-      pool.query(`
-        SELECT UPPER(TRIM(COALESCE(referencia, ''))) AS ref_norm,
-               COUNT(*)::int AS total,
-               COUNT(*) FILTER (WHERE auditoria_estado = 'AUDITADO')::int AS auditados,
-               COUNT(*) FILTER (WHERE auditoria_estado = 'WEB_RECIBIDA')::int AS web_recibidas,
-               COUNT(*) FILTER (WHERE auditoria_estado = 'CON_ALERTA')::int AS con_alerta,
-               COUNT(*) FILTER (WHERE auditoria_estado = 'RECHAZADO')::int AS rechazados
-        FROM simpatizantes
-        WHERE COALESCE(es_externo, FALSE) = FALSE
-        GROUP BY UPPER(TRIM(COALESCE(referencia, '')))
-      `)
-    ]);
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para ver los enlaces de promotores.' });
+    }
 
-    const conteoPorProm = new Map();
-    simpsRes.rows.forEach(r => conteoPorProm.set(r.ref_norm, r));
+    if (!ctx.esAdmin && (!ctx.seccionesPermitidas || ctx.seccionesPermitidas.size === 0)) {
+      return res.json([]);
+    }
+
+    await asegurarTokensAuditoria();
+
+    const seccionesFiltro = ctx.esAdmin ? null : Array.from(ctx.seccionesPermitidas);
+    const promsRes = seccionesFiltro
+      ? await pool.query(
+          'SELECT id, nombre, telefono, seccion, localidad, token_auditoria FROM promotores WHERE seccion = ANY($1::text[]) ORDER BY seccion ASC, nombre ASC',
+          [seccionesFiltro]
+        )
+      : await pool.query(
+          'SELECT id, nombre, telefono, seccion, localidad, token_auditoria FROM promotores ORDER BY seccion ASC, nombre ASC'
+        );
+
+    const nombresProm = promsRes.rows.map(p => normalizarTexto(p.nombre));
+    let simpsRows = [];
+    if (nombresProm.length > 0) {
+      const simpsRes = await pool.query(`
+        SELECT
+          s.id, s.nombre, s.seccion, s.telefono, s.localidad, s.referencia,
+          s.token_auditoria, s.auditoria_estado, s.auditoria_folio,
+          r.id AS respuesta_id, r.folio AS resp_folio, r.telefono_confirmado,
+          r.conoce_promotor, r.apoya_proyecto, r.necesidad_categoria, r.necesidad_detalle,
+          r.lat AS resp_lat, r.lng AS resp_lng, r.accuracy_metros,
+          r.alertas AS resp_alertas, r.estado AS resp_estado, r.creado_en AS resp_creado_en
+        FROM simpatizantes s
+        LEFT JOIN auditoria_respuestas r ON r.simpatizante_id = s.id
+        WHERE COALESCE(s.es_externo, FALSE) = FALSE
+          AND UPPER(TRIM(COALESCE(s.referencia, ''))) = ANY($1::text[])
+        ORDER BY s.nombre ASC
+      `, [nombresProm]);
+      simpsRows = simpsRes.rows;
+    }
 
     const urlBase = obtenerUrlSistema(req);
+    const promovidosPorProm = new Map();
+
+    for (const s of simpsRows) {
+      const refNorm = normalizarTexto(s.referencia);
+      if (!promovidosPorProm.has(refNorm)) promovidosPorProm.set(refNorm, []);
+
+      let alertasLista = [];
+      try { alertasLista = JSON.parse(s.resp_alertas || '[]'); } catch (_) {}
+
+      const tok = s.token_auditoria || '';
+      const estadoReal = s.resp_estado || s.auditoria_estado || 'PENDIENTE';
+
+      promovidosPorProm.get(refNorm).push({
+        id: s.id,
+        nombre: s.nombre,
+        seccion: s.seccion,
+        telefono: normalizarTelefono10(s.telefono),
+        localidad: s.localidad || '',
+        estado: estadoReal,
+        folio: s.resp_folio || s.auditoria_folio || '',
+        enlace_encuesta: tok ? (urlBase ? `${urlBase}/?encuesta=${tok}` : `/?encuesta=${tok}`) : '',
+        respuesta_id: s.respuesta_id || null,
+        telefono_confirmado: s.telefono_confirmado || '',
+        conoce_promotor: s.conoce_promotor || '',
+        apoya_proyecto: s.apoya_proyecto || '',
+        necesidad_categoria: s.necesidad_categoria || '',
+        necesidad_detalle: s.necesidad_detalle || '',
+        lat: s.resp_lat ?? null,
+        lng: s.resp_lng ?? null,
+        accuracy_metros: s.accuracy_metros || 0,
+        alertas_lista: Array.isArray(alertasLista) ? alertasLista : [],
+        creado_en: s.resp_creado_en || null
+      });
+    }
+
     const lista = promsRes.rows.map(p => {
       const refNorm = normalizarTexto(p.nombre);
-      const stats = conteoPorProm.get(refNorm) || {
-        total: 0,
-        auditados: 0,
-        web_recibidas: 0,
-        con_alerta: 0,
-        rechazados: 0
-      };
+      const promovidos = promovidosPorProm.get(refNorm) || [];
+      const total = promovidos.length;
+      const auditados = promovidos.filter(x => x.estado === 'AUDITADO').length;
+      const web_recibidas = promovidos.filter(x => x.estado === 'WEB_RECIBIDA').length;
+      const con_alerta = promovidos.filter(x => x.estado === 'CON_ALERTA').length;
+      const rechazados = promovidos.filter(x => x.estado === 'RECHAZADO').length;
+
       return {
         id: p.id,
         nombre: p.nombre,
@@ -1595,7 +2005,12 @@ app.get('/api/auditoria/promotores-enlaces', async (req, res) => {
         localidad: p.localidad || '',
         token_auditoria: p.token_auditoria,
         enlace_promotor: urlBase ? `${urlBase}/?promotor=${p.token_auditoria}` : `/?promotor=${p.token_auditoria}`,
-        ...stats
+        total,
+        auditados,
+        web_recibidas,
+        con_alerta,
+        rechazados,
+        promovidos
       };
     });
 
@@ -1606,18 +2021,40 @@ app.get('/api/auditoria/promotores-enlaces', async (req, res) => {
   }
 });
 
-app.get('/api/auditoria/resumen', async (_req, res) => {
+app.get('/api/auditoria/resumen', async (req, res) => {
   try {
-    const respRes = await pool.query(`
-      SELECT
-        r.*,
-        s.nombre AS simpatizante_nombre,
-        s.telefono AS simpatizante_telefono_padron,
-        s.localidad AS simpatizante_localidad
-      FROM auditoria_respuestas r
-      LEFT JOIN simpatizantes s ON s.id = r.simpatizante_id
-      ORDER BY r.creado_en DESC, r.id DESC
-    `);
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para ver el tablero de auditoría.' });
+    }
+
+    if (!ctx.esAdmin && (!ctx.seccionesPermitidas || ctx.seccionesPermitidas.size === 0)) {
+      return res.json({ respuestas: [], necesidades: [] });
+    }
+
+    const seccionesFiltro = ctx.esAdmin ? null : Array.from(ctx.seccionesPermitidas);
+    const respRes = seccionesFiltro
+      ? await pool.query(`
+          SELECT
+            r.*,
+            s.nombre AS simpatizante_nombre,
+            s.telefono AS simpatizante_telefono_padron,
+            s.localidad AS simpatizante_localidad
+          FROM auditoria_respuestas r
+          LEFT JOIN simpatizantes s ON s.id = r.simpatizante_id
+          WHERE r.seccion = ANY($1::text[])
+          ORDER BY r.creado_en DESC, r.id DESC
+        `, [seccionesFiltro])
+      : await pool.query(`
+          SELECT
+            r.*,
+            s.nombre AS simpatizante_nombre,
+            s.telefono AS simpatizante_telefono_padron,
+            s.localidad AS simpatizante_localidad
+          FROM auditoria_respuestas r
+          LEFT JOIN simpatizantes s ON s.id = r.simpatizante_id
+          ORDER BY r.creado_en DESC, r.id DESC
+        `);
 
     const respuestas = respRes.rows.map(r => {
       let alertasArr = [];
@@ -1646,10 +2083,25 @@ app.get('/api/auditoria/resumen', async (_req, res) => {
 
 app.patch('/api/auditoria/respuestas/:id/dictamen', async (req, res) => {
   try {
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.permitido) {
+      return res.status(403).json({ error: 'No tienes permiso para dictaminar auditorías.' });
+    }
+
     const id = Number(req.params.id);
     const estado = normalizarTexto(req.body.estado || '');
     if (!['AUDITADO', 'RECHAZADO', 'CON_ALERTA', 'WEB_RECIBIDA'].includes(estado)) {
       return res.status(400).json({ error: 'Dictamen no válido.' });
+    }
+
+    const actualRes = await pool.query('SELECT * FROM auditoria_respuestas WHERE id = $1', [id]);
+    if (actualRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Respuesta de auditoría no encontrada.' });
+    }
+    const actual = actualRes.rows[0];
+
+    if (!ctx.esAdmin && (!ctx.seccionesPermitidas || !ctx.seccionesPermitidas.has(normalizarSeccion(actual.seccion)))) {
+      return res.status(403).json({ error: 'Esta encuesta no pertenece a tus zonas asignadas para auditar.' });
     }
 
     const waConfirmado = estado === 'AUDITADO' ? true : Boolean(req.body.wa_confirmado);
@@ -1663,15 +2115,48 @@ app.patch('/api/auditoria/respuestas/:id/dictamen', async (req, res) => {
       [estado, waConfirmado, waTelRecibido, id]
     );
 
-    if (updated.rowCount === 0) {
-      return res.status(404).json({ error: 'Respuesta de auditoría no encontrada.' });
-    }
-
     const reg = updated.rows[0];
-    await pool.query(
-      'UPDATE simpatizantes SET auditoria_estado = $1 WHERE id = $2',
-      [estado, reg.simpatizante_id]
-    );
+
+    // Al aprobar: colocar/confirmar el pin en el mapa (simpatizantes y estructura)
+    if (estado === 'AUDITADO') {
+      const simpUpd = await pool.query(
+        `UPDATE simpatizantes
+         SET auditoria_estado = 'AUDITADO',
+             lat = $1::double precision,
+             lng = $2::double precision,
+             geo_precision = 'GPS'
+         WHERE id = $3
+         RETURNING estructura_id`,
+        [reg.lat, reg.lng, reg.simpatizante_id]
+      );
+      const estId = simpUpd.rows[0]?.estructura_id;
+      if (estId) {
+        await pool.query(
+          `UPDATE estructura
+           SET lat = COALESCE(lat, $1::double precision),
+               lng = COALESCE(lng, $2::double precision),
+               geo_precision = CASE WHEN lat IS NULL THEN 'GPS' ELSE geo_precision END
+           WHERE id = $3`,
+          [reg.lat, reg.lng, estId]
+        );
+      }
+    } else if (estado === 'RECHAZADO') {
+      // Al rechazar: quitar pin del mapa si provenía de esta encuesta
+      await pool.query(
+        `UPDATE simpatizantes
+         SET auditoria_estado = 'RECHAZADO',
+             lat = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN NULL ELSE lat END,
+             lng = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN NULL ELSE lng END,
+             geo_precision = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN '' ELSE geo_precision END
+         WHERE id = $3`,
+        [reg.lat, reg.lng, reg.simpatizante_id]
+      );
+    } else {
+      await pool.query(
+        'UPDATE simpatizantes SET auditoria_estado = $1 WHERE id = $2',
+        [estado, reg.simpatizante_id]
+      );
+    }
 
     res.json({ ok: true, registro: reg });
   } catch (err) {
@@ -1682,24 +2167,28 @@ app.patch('/api/auditoria/respuestas/:id/dictamen', async (req, res) => {
 
 app.delete('/api/auditoria/respuestas/:id', async (req, res) => {
   try {
-    const id = Number(req.params.id);
-    const rolSolicitante = String(
-      (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
-    ).trim().toLowerCase();
-    if (rolSolicitante !== 'admin') {
+    const ctx = await obtenerContextoAuditoriaUsuario(req);
+    if (!ctx.esAdmin) {
       return res.status(403).json({ error: 'Solo el super usuario (admin) puede eliminar respuestas de auditoría.' });
     }
 
+    const id = Number(req.params.id);
     const del = await pool.query(
-      'DELETE FROM auditoria_respuestas WHERE id = $1 RETURNING simpatizante_id',
+      'DELETE FROM auditoria_respuestas WHERE id = $1 RETURNING simpatizante_id, lat, lng',
       [id]
     );
     if (del.rowCount === 0) {
       return res.status(404).json({ error: 'Respuesta no encontrada.' });
     }
     await pool.query(
-      "UPDATE simpatizantes SET auditoria_estado = 'PENDIENTE', auditoria_folio = '' WHERE id = $1",
-      [del.rows[0].simpatizante_id]
+      `UPDATE simpatizantes
+       SET auditoria_estado = 'PENDIENTE',
+           auditoria_folio = '',
+           lat = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN NULL ELSE lat END,
+           lng = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN NULL ELSE lng END,
+           geo_precision = CASE WHEN geo_precision = 'GPS' AND lat = $1::double precision AND lng = $2::double precision THEN '' ELSE geo_precision END
+       WHERE id = $3`,
+      [del.rows[0].lat, del.rows[0].lng, del.rows[0].simpatizante_id]
     );
     res.json({ ok: true });
   } catch (err) {
@@ -1865,13 +2354,13 @@ app.post('/api/ine/escanear', async (req, res) => {
 });
 
 // ==========================================
-// AUTENTICACIÓN Y GESTIÓN DE USUARIOS
+// AUTENTICACIÓN Y GESTIÓN DE USUARIOS (CON ZONAS DE AUDITORÍA PARA CAPTURISTA)
 // ==========================================
 app.post('/api/login', async (req, res) => {
   try {
     const { usuario, password } = req.body;
     const result = await pool.query(
-      'SELECT id, nombre, telefono, correo, usuario, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
+      'SELECT id, nombre, telefono, correo, usuario, rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion, requiere_cambio FROM usuarios WHERE usuario = $1 AND password = $2',
       [String(usuario || '').trim(), String(password || '')]
     );
     if (result.rows.length === 0) {
@@ -1901,7 +2390,7 @@ app.patch('/api/usuarios/:id/password', async (req, res) => {
 app.get('/api/usuarios', async (_req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion FROM usuarios ORDER BY id ASC'
+      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion FROM usuarios ORDER BY id ASC'
     );
     res.json(result.rows);
   } catch (err) {
@@ -1912,7 +2401,7 @@ app.get('/api/usuarios', async (_req, res) => {
 
 app.post('/api/usuarios', async (req, res) => {
   try {
-    const { nombre, telefono, correo, rol, seccion_asignada, zona_asignada, tipo_representacion } = req.body;
+    const { nombre, telefono, correo, rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion } = req.body;
     const nombreNorm = normalizarTexto(nombre);
     const telefonoNorm = String(telefono || '').trim();
     const correoNorm = normalizarCorreo(correo);
@@ -1931,6 +2420,7 @@ app.post('/api/usuarios', async (req, res) => {
     let sec = null;
     let zonaNum = null;
     let repFinal = null;
+    let zonasAudTxt = '';
 
     if (rolFinal === 'rc') {
       sec = normalizarSeccion(seccion_asignada);
@@ -1944,6 +2434,9 @@ app.post('/api/usuarios', async (req, res) => {
       if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
         return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20) para el rol Coordinador de Zona.' });
       }
+    } else if (rolFinal === 'capturista') {
+      const zArr = normalizarListaZonas(zonas_auditoria, null);
+      zonasAudTxt = zArr.join(', ');
     }
 
     const usuarioGenerado = generarUsuarioBase(nombreNorm, rolFinal, sec, zonaNum);
@@ -1951,14 +2444,18 @@ app.post('/api/usuarios', async (req, res) => {
 
     await pool.query(
       `INSERT INTO usuarios
-        (nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)`,
-      [nombreNorm, telefonoNorm, correoNorm, usuarioGenerado, passwordTemporal, rolFinal, sec, zonaNum, repFinal]
+        (nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion, requiere_cambio)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)`,
+      [nombreNorm, telefonoNorm, correoNorm, usuarioGenerado, passwordTemporal, rolFinal, sec, zonaNum, zonasAudTxt, repFinal]
     );
 
     const detalleAsignacion = rolFinal === 'rc'
       ? `Sección ${sec} (${repFinal})`
-      : (rolFinal === 'coord_zona' ? `Zona ${zonaNum}` : 'General');
+      : (rolFinal === 'coord_zona'
+          ? `Zona ${zonaNum}`
+          : (rolFinal === 'capturista' && zonasAudTxt
+              ? `Captura + Auditoría (Zonas: ${zonasAudTxt})`
+              : 'General'));
 
     const urlSistema = obtenerUrlSistema(req);
     const { texto, html } = construirPlantillaCorreoCredenciales({
@@ -1996,7 +2493,7 @@ app.post('/api/usuarios', async (req, res) => {
 app.post('/api/usuarios/:id/reenviar-credenciales', async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, tipo_representacion, requiere_cambio FROM usuarios WHERE id = $1',
+      'SELECT id, nombre, telefono, correo, usuario, password, rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion, requiere_cambio FROM usuarios WHERE id = $1',
       [req.params.id]
     );
 
@@ -2013,7 +2510,11 @@ app.post('/api/usuarios/:id/reenviar-credenciales', async (req, res) => {
     const rolFinal = u.rol === 'pase_lista' ? 'rc' : (u.rol || 'capturista');
     const detalleAsignacion = rolFinal === 'rc'
       ? `Sección ${u.seccion_asignada || '-'}${u.tipo_representacion ? ` (${u.tipo_representacion})` : ''}`
-      : (rolFinal === 'coord_zona' ? `Zona ${u.zona_asignada || '-'}` : 'General');
+      : (rolFinal === 'coord_zona'
+          ? `Zona ${u.zona_asignada || '-'}`
+          : (rolFinal === 'capturista' && u.zonas_auditoria
+              ? `Captura + Auditoría (Zonas: ${u.zonas_auditoria})`
+              : 'General'));
 
     const nombreDestino = u.nombre || u.usuario;
     const urlSistema = obtenerUrlSistema(req);
@@ -2051,7 +2552,7 @@ app.post('/api/usuarios/:id/reenviar-credenciales', async (req, res) => {
 
 app.patch('/api/usuarios/:id/rol', async (req, res) => {
   try {
-    const { rol, seccion_asignada, zona_asignada, tipo_representacion } = req.body;
+    const { rol, seccion_asignada, zona_asignada, zonas_auditoria, tipo_representacion } = req.body;
     const rolFinal = rol === 'pase_lista' ? 'rc' : rol;
     const rolesValidos = new Set(['admin', 'capturista', 'rc', 'coord_zona']);
     if (!rolesValidos.has(rolFinal)) {
@@ -2061,6 +2562,7 @@ app.patch('/api/usuarios/:id/rol', async (req, res) => {
     let sec = null;
     let zonaNum = null;
     let repFinal = null;
+    let zonasAudTxt = '';
 
     if (rolFinal === 'rc') {
       sec = normalizarSeccion(seccion_asignada);
@@ -2074,15 +2576,27 @@ app.patch('/api/usuarios/:id/rol', async (req, res) => {
       if (!zonaNum || zonaNum < 1 || zonaNum > 20) {
         return res.status(400).json({ error: 'Selecciona una zona válida (1 a 20) para el rol Coordinador de Zona.' });
       }
+    } else if (rolFinal === 'capturista') {
+      const zArr = normalizarListaZonas(zonas_auditoria, null);
+      zonasAudTxt = zArr.join(', ');
     }
 
     const result = await pool.query(
-      "UPDATE usuarios SET rol = $1, seccion_asignada = $2, zona_asignada = $3, tipo_representacion = $4 WHERE id = $5 AND usuario <> 'admin'",
-      [rolFinal, sec, zonaNum, repFinal, req.params.id]
+      "UPDATE usuarios SET rol = $1, seccion_asignada = $2, zona_asignada = $3, zonas_auditoria = $4, tipo_representacion = $5 WHERE id = $6 AND usuario <> 'admin'",
+      [rolFinal, sec, zonaNum, zonasAudTxt, repFinal, req.params.id]
     );
 
     if (result.rowCount === 0) {
       return res.status(400).json({ error: 'No se pudo cambiar el rol de este usuario.' });
+    }
+
+    // Sincronizar zonas de las líneas WhatsApp del capturista si aplica
+    if (rolFinal === 'capturista') {
+      const zArr = normalizarListaZonas(zonasAudTxt, null);
+      await pool.query(
+        'UPDATE auditoria_lineas_wa SET zonas_asignadas = $1, zona_inicio = $2, zona_fin = $3 WHERE usuario_id = $4',
+        [zonasAudTxt, zArr[0] || 1, zArr[zArr.length - 1] || 20, req.params.id]
+      );
     }
 
     res.json({ ok: true });
@@ -2094,6 +2608,7 @@ app.patch('/api/usuarios/:id/rol', async (req, res) => {
 
 app.delete('/api/usuarios/:id', async (req, res) => {
   try {
+    await pool.query('DELETE FROM auditoria_lineas_wa WHERE usuario_id = $1', [req.params.id]);
     await pool.query("DELETE FROM usuarios WHERE id = $1 AND usuario <> 'admin'", [req.params.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -2994,6 +3509,7 @@ app.delete('/api/zonas-config/:zona', async (req, res) => {
 // ==========================================
 app.get('/api/estructura', async (_req, res) => {
   try {
+    await asegurarTokensAuditoria();
     const result = await pool.query(`
       SELECT * FROM estructura
       ORDER BY
@@ -3078,14 +3594,15 @@ app.post('/api/estructura', async (req, res) => {
     const latNorm = normalizarCoordenada(lat, -90, 90);
     const lngNorm = normalizarCoordenada(lng, -180, 180);
     const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+    const tokenUbic = generarTokenSeguro();
 
     const inserted = await pool.query(
       `INSERT INTO estructura (
         rol, zona, zonas, ruta, seccion, seccion_ine, curp, clave_elector,
         apellido_paterno, apellido_materno, nombres, apellidos,
         fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal,
-        lat, lng, geo_precision
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::double precision, $20::double precision, $21)
+        lat, lng, geo_precision, token_ubicacion
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::double precision, $20::double precision, $21, $22)
       RETURNING *`,
       [
         rol,
@@ -3108,7 +3625,8 @@ app.post('/api/estructura', async (req, res) => {
         normalizarCP(codigo_postal),
         latNorm,
         lngNorm,
-        precNorm
+        precNorm,
+        tokenUbic
       ]
     );
 
@@ -3306,8 +3824,8 @@ app.post('/api/estructura/importar', async (req, res) => {
         `INSERT INTO estructura (
           rol, zona, zonas, ruta, seccion, seccion_ine, curp, clave_elector,
           apellido_paterno, apellido_materno, nombres, apellidos,
-          fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+          fecha_nacimiento, telefono, correo, localidad, municipio, codigo_postal, token_ubicacion
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         RETURNING *`,
         [
           rolFinal,
@@ -3327,7 +3845,8 @@ app.post('/api/estructura/importar', async (req, res) => {
           normalizarCorreo(r.correo),
           normalizarTexto(r.localidad),
           normalizarTexto(r.municipio) || 'CUNDUACAN',
-          normalizarCP(r.codigo_postal)
+          normalizarCP(r.codigo_postal),
+          generarTokenSeguro()
         ]
       );
       const row = ins.rows[0];

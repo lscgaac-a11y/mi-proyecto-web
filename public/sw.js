@@ -1,4 +1,4 @@
-const CACHE_NAME = 'territorial-cunduacan-v5';
+const CACHE_NAME = 'territorial-cunduacan-v6';
 
 const APP_SHELL_ASSETS = [
   '/',
