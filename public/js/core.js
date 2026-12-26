@@ -36,7 +36,6 @@ let cacheUsuarios = [];
 let seccionesSeleccionadasEst = new Set();
 let zonasRegionalSeleccionadasEst = new Set();
 
-// Mapa: rutaNum (number) -> Set<string> (secciones de esa ruta en la zona actual)
 let mapaRutasConfig = new Map();
 let rutaActivaConfig = null;
 
@@ -46,12 +45,10 @@ let guardandoEstructura = false;
 let guardandoVotoExterno = false;
 let snapshotEscaneoEstructura = null;
 
-// Estado del modal y gráfica de detalle por sección
 let chartDetalleSeccion = null;
 let seccionDetalleActual = null;
 let tipoGraficaSeccion = 'bar';
 
-// Estado de Mi Zona (rol coord_zona) y Mapa Leaflet
 let cacheMiZona = null;
 let cacheGeoJSONMapa = null;
 let mapaLeafletMiZona = null;
@@ -512,7 +509,9 @@ const estadoPaginacion = {
   paseLista: { pagina: 1, filtroHash: '' },
   promotores: { pagina: 1, filtroHash: '' },
   estructura: { pagina: 1, filtroHash: '' },
-  usuarios: { pagina: 1, filtroHash: '' }
+  usuarios: { pagina: 1, filtroHash: '' },
+  auditoriaRespuestas: { pagina: 1, filtroHash: '' },
+  auditoriaPromotores: { pagina: 1, filtroHash: '' }
 };
 
 function esSuperUsuario() {
@@ -922,11 +921,13 @@ function cambiarPagina(clave, nuevaPagina) {
     paseLista: { fn: renderizarPaseLista, tbodyId: 'tabla-pase-lista-body' },
     promotores: { fn: renderizarPromotores, tbodyId: 'tabla-promotores-body' },
     estructura: { fn: renderizarEstructura, tbodyId: 'tabla-estructura-body' },
-    usuarios: { fn: renderizarUsuariosTabla, tbodyId: 'tabla-usuarios-body' }
+    usuarios: { fn: renderizarUsuariosTabla, tbodyId: 'tabla-usuarios-body' },
+    auditoriaRespuestas: { fn: renderizarRespuestasAuditoria, tbodyId: 'aud-tabla-respuestas-body' },
+    auditoriaPromotores: { fn: renderizarEnlacesPromotoresAuditoria, tbodyId: 'aud-tabla-promotores-body' }
   };
 
   const destino = mapaRenders[clave];
-  if (!destino) return;
+  if (!destino || typeof destino.fn !== 'function') return;
 
   destino.fn();
 
@@ -1047,8 +1048,14 @@ async function generarPDFTabla({ titulo, subtitulo, columnas, filas, nombreArchi
 // INICIALIZACIÓN, CATÁLOGOS Y NAVEGACIÓN
 // ==========================================
 document.addEventListener('DOMContentLoaded', async () => {
-  registrarServiceWorkerOffline();
   asegurarViewportMovil();
+
+  // Si es enlace público (?promotor=... o ?encuesta=...), abrir directamente sin login
+  if (typeof inicializarVistaPublicaAuditoria === 'function' && inicializarVistaPublicaAuditoria()) {
+    return;
+  }
+
+  registrarServiceWorkerOffline();
   poblarCatalogosIniciales();
   inicializarTextosCedulaPDF();
   configurarEventosFormularios();
@@ -1189,6 +1196,9 @@ function navegarA(idSeccion, titulo) {
   }
   if (idSeccion === 'sec-jornada' && typeof cargarJornadaElectoral === 'function') {
     cargarJornadaElectoral();
+  }
+  if (idSeccion === 'sec-auditoria' && esSuperUsuario() && typeof cargarAuditoria === 'function') {
+    cargarAuditoria();
   }
   if (idSeccion === 'sec-usuarios' && esSuperUsuario()) cargarUsuarios();
 }
@@ -1345,8 +1355,10 @@ function iniciarSesionUI() {
   }
 
   const menuUsuarios = document.getElementById('menu-usuarios');
+  const menuAuditoria = document.getElementById('menu-auditoria');
   if (!esSuperUsuario()) {
-    menuUsuarios.classList.add('oculto');
+    if (menuUsuarios) menuUsuarios.classList.add('oculto');
+    if (menuAuditoria) menuAuditoria.classList.add('oculto');
   }
 
   if (esPaseLista()) {

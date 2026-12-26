@@ -18,6 +18,140 @@
   <datalist id="lista-promotores-registrados"></datalist>
 
   <!-- ==========================================
+       VISTA PÚBLICA 1 (SIN LOGIN): ENLACE DEL PROMOTOR (?promotor=TOKEN)
+       ========================================== -->
+  <div id="vista-publica-promotor" class="publico-wrap oculto">
+    <div class="publico-card publico-card-ancha">
+      <div class="publico-header">
+        <span class="login-badge">CUNDUACÁN 2027 · ENVÍO DE ENCUESTAS</span>
+        <h1 id="pub-prom-nombre">Cargando lista...</h1>
+        <p id="pub-prom-detalle">Sección electoral</p>
+      </div>
+
+      <div id="pub-prom-resumen" class="alerta-ine oculto"></div>
+      <div id="pub-prom-error" class="alerta-ine oculto"></div>
+
+      <div id="pub-prom-lista" class="promovidos-lista"></div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       VISTA PÚBLICA 2 (SIN LOGIN): ENCUESTA DEL SIMPATIZANTE (?encuesta=TOKEN)
+       ========================================== -->
+  <div id="vista-publica-encuesta" class="publico-wrap oculto">
+    <div class="publico-card">
+      <div class="publico-header">
+        <span class="login-badge">CUNDUACÁN 2027 · CONSULTA CIUDADANA</span>
+        <h1 id="pub-enc-saludo">Cargando encuesta...</h1>
+        <p id="pub-enc-seccion">Tu opinión nos ayuda a construir mejores soluciones para tu comunidad.</p>
+      </div>
+
+      <div id="pub-enc-error" class="alerta-ine oculto"></div>
+
+      <form id="form-pub-encuesta" class="publico-form oculto" autocomplete="off">
+        <div class="publico-pregunta">
+          <label for="pub-enc-telefono">Confirma tu número de celular (10 dígitos) *</label>
+          <input type="tel" id="pub-enc-telefono" inputmode="numeric" maxlength="10" required autocomplete="off" placeholder="Ej. 9141234567" />
+          <small style="color:#6b7280; font-size:0.78rem;">Solo se permite una participación por número telefónico.</small>
+        </div>
+
+        <div class="publico-pregunta">
+          <label>1. ¿Conoces a <strong id="pub-enc-promotor-nombre">tu promotor</strong>? *</label>
+          <div class="opciones-radio-lista">
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_conoce" value="SI_INVITO" required />
+              <span>Sí, me invitó personalmente</span>
+            </label>
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_conoce" value="CONOZCO_NO_REGISTRO" />
+              <span>Lo conozco, pero no me registró</span>
+            </label>
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_conoce" value="NO_CONOZCO" />
+              <span>No lo conozco</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="publico-pregunta">
+          <label>2. ¿Estás con nuestro proyecto Cunduacán 2027? *</label>
+          <div class="opciones-radio-lista">
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_apoya" value="SI_APOYO" required />
+              <span>Sí, respaldo el proyecto</span>
+            </label>
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_apoya" value="VALORANDO" />
+              <span>Aún lo estoy valorando</span>
+            </label>
+            <label class="opcion-radio-card">
+              <input type="radio" name="pub_apoya" value="NO_INTERESA" />
+              <span>No me interesa participar</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="publico-pregunta">
+          <label>3. ¿Cuál es la principal necesidad de tu comunidad o calle? *</label>
+          <div class="necesidades-grid">
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="AGUA POTABLE" required />
+              <span>💧 Agua potable</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="ALUMBRADO PUBLICO" />
+              <span>💡 Alumbrado</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="CALLES Y CAMINOS" />
+              <span>🛣️ Calles / Caminos</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="SEGURIDAD" />
+              <span>🛡️ Seguridad</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="SALUD" />
+              <span>🏥 Salud</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="APOYO AL CAMPO" />
+              <span>🌾 Apoyo al campo</span>
+            </label>
+            <label class="chip-necesidad">
+              <input type="radio" name="pub_necesidad" value="OTRA" />
+              <span>📝 Otra</span>
+            </label>
+          </div>
+          <input type="text" id="pub-enc-necesidad-detalle" maxlength="250" autocomplete="off" placeholder="Opcional: escribe brevemente el detalle (ej. calle o sector)" style="margin-top:8px;" />
+        </div>
+
+        <button type="submit" id="btn-pub-enc-enviar" class="btn btn-morado btn-bloque" style="padding:13px 18px; font-size:1rem;">
+          Enviar
+        </button>
+      </form>
+
+      <div id="pub-enc-exito" class="publico-exito oculto">
+        <div class="publico-exito-icono">✓</div>
+        <h3>¡Gracias por tu participación!</h3>
+        <p>Tu respuesta quedó registrada correctamente.</p>
+        <div class="publico-folio-box">
+          <span>Folio de confirmación</span>
+          <strong id="pub-enc-folio-exito">AUD-0000-XXXX</strong>
+        </div>
+        <div id="pub-enc-wa-bloque" class="oculto" style="margin-top:16px;">
+          <p style="font-size:0.86rem; color:#4b5563; margin-bottom:10px;">
+            Toca el siguiente botón para completar tu confirmación por WhatsApp:
+          </p>
+          <a id="pub-enc-wa-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-verde btn-bloque" style="text-decoration:none; padding:12px 16px;">
+            💬 Enviar confirmación por WhatsApp
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
        VISTA LOGIN
        ========================================== -->
   <div id="vista-login" class="login-wrap">
@@ -218,6 +352,9 @@
         </button>
         <button type="button" id="menu-jornada" class="menu-item" data-vista="sec-jornada" onclick="navegarA('sec-jornada', 'Jornada Electoral')">
           🗳️ Jornada Electoral
+        </button>
+        <button type="button" id="menu-auditoria" class="menu-item" data-vista="sec-auditoria" onclick="navegarA('sec-auditoria', 'Auditoría y Encuestas')">
+          🛡️ Auditoría y Encuestas
         </button>
         <button type="button" id="menu-usuarios" class="menu-item" data-vista="sec-usuarios" onclick="navegarA('sec-usuarios', 'Usuarios y Equipo')">
           🔐 Usuarios y Equipo
@@ -605,7 +742,6 @@
             </div>
           </div>
 
-          <!-- 1. BÚSQUEDA Y CONFIRMACIÓN EN LISTA (ARRIBA) -->
           <div class="card">
             <div id="pl-header-tabla" class="card-header-flex">
               <h3 id="pl-titulo-tabla">Buscar en Lista</h3>
@@ -615,7 +751,6 @@
               </div>
             </div>
 
-            <!-- FILTRO RÁPIDO POR APELLIDO / RANGO DE LETRAS -->
             <div id="pl-filtro-apellido-rapido" class="no-print" style="background:#faf7ff; border:1px solid #e9d5ff; border-radius:10px; padding:10px; margin-bottom:10px;">
               <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
                 <span style="font-size:0.82rem; font-weight:700; color:var(--morado-oscuro);">
@@ -655,7 +790,6 @@
             </div>
           </div>
 
-          <!-- 2. CAPTURA RÁPIDA DE VOTO EXTERNO (ABAJO) -->
           <div id="card-voto-externo" class="card no-print" style="border-left: 4px solid #ea580c;">
             <div class="card-header-flex" style="margin-bottom:8px;">
               <h3 style="color:#9a3412;">⚡ Registrar Voto Externo</h3>
@@ -1281,7 +1415,6 @@
            5C. MI ZONA · VISTA EXCLUSIVA SOLO LECTURA (COORDINADOR DE ZONA) + MAPA LEAFLET SATÉLITE / FULLSCREEN / PINES
            ========================================== -->
       <section id="sec-mi-zona" class="vista-seccion cz-modo-mapa-movil oculto">
-        <!-- PESTAÑAS EXCLUSIVAS EN MÓVIL PARA ALTERNAR ENTRE MAPA COMPLETO Y ESTRUCTURA -->
         <div id="cz-tabs-movil" class="cz-tabs-movil no-print">
           <button type="button" id="cz-tab-btn-mapa" class="btn btn-morado" onclick="cambiarTabMovilMiZona('mapa')">🗺️ Mapa Completo</button>
           <button type="button" id="cz-tab-btn-estructura" class="btn btn-gris" onclick="cambiarTabMovilMiZona('estructura')">📋 Estructura y Promotores</button>
@@ -1752,6 +1885,211 @@
       </section>
 
       <!-- ==========================================
+           5E. AUDITORÍA DE SIMPATIZANTES, ENLACES DE PROMOTORES Y LÍNEAS WHATSAPP
+           ========================================== -->
+      <section id="sec-auditoria" class="vista-seccion oculto">
+        <div class="grid-kpi">
+          <div class="kpi-card">
+            <span class="kpi-label">Encuestas Recibidas</span>
+            <span id="aud-kpi-recibidas" class="kpi-valor">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Auditados Confirmados</span>
+            <span id="aud-kpi-auditadas" class="kpi-valor verde">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Con Alerta Anti-Fraude</span>
+            <span id="aud-kpi-alertas" class="kpi-valor" style="color:#dc2626;">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Líneas WhatsApp Activas</span>
+            <span id="aud-kpi-lineas" class="kpi-valor">0</span>
+            <small id="aud-kpi-wa-estado" style="color:#6b7280; font-size:0.76rem;">Desactivado (solo web)</small>
+          </div>
+        </div>
+
+        <div class="card no-print" style="margin-bottom:16px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" id="aud-tab-btn-respuestas" class="btn btn-morado" onclick="cambiarTabAuditoria('respuestas')">📋 Respuestas y Folios</button>
+              <button type="button" id="aud-tab-btn-enlaces" class="btn btn-gris" onclick="cambiarTabAuditoria('enlaces')">📲 Enlaces de Promotores</button>
+              <button type="button" id="aud-tab-btn-lineas" class="btn btn-gris" onclick="cambiarTabAuditoria('lineas')">📱 Líneas WhatsApp</button>
+              <button type="button" id="aud-tab-btn-necesidades" class="btn btn-gris" onclick="cambiarTabAuditoria('necesidades')">📊 Necesidades Comunitarias</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-verde" onclick="exportarExcelAuditoria()">📥 Exportar Excel</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: RESPUESTAS Y VALIDACIÓN DE FOLIOS -->
+        <div id="aud-panel-respuestas">
+          <div class="card">
+            <div class="card-header-flex">
+              <h3>Encuestas Recibidas (<span id="aud-contador-respuestas">0</span>)</h3>
+              <button type="button" class="btn btn-sm btn-gris no-print" onclick="cargarAuditoria()">🔄 Actualizar</button>
+            </div>
+
+            <div class="filtros-bar no-print">
+              <input type="text" id="aud-filtro-busqueda" placeholder="Buscar por folio AUD-, nombre, promotor o teléfono..." oninput="renderizarRespuestasAuditoria()" />
+              <input type="text" id="aud-filtro-seccion" maxlength="4" placeholder="Filtrar sección..." oninput="renderizarRespuestasAuditoria()" />
+              <select id="aud-filtro-estado" onchange="renderizarRespuestasAuditoria()">
+                <option value="todos">Todos los estados</option>
+                <option value="WEB_RECIBIDA">Web + GPS recibida</option>
+                <option value="CON_ALERTA">Con alerta anti-fraude</option>
+                <option value="AUDITADO">Auditado 100%</option>
+                <option value="RECHAZADO">Rechazado</option>
+              </select>
+            </div>
+
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Folio / Estado</th>
+                    <th>Sección / Simpatizante</th>
+                    <th>Promotor</th>
+                    <th>Teléfono / Respuestas</th>
+                    <th>GPS / Alertas</th>
+                    <th class="no-print">Dictamen</th>
+                  </tr>
+                </thead>
+                <tbody id="aud-tabla-respuestas-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: ENLACES PRIVADOS PARA PROMOTORES -->
+        <div id="aud-panel-enlaces" class="oculto">
+          <div class="card">
+            <div class="card-header-flex">
+              <div>
+                <h3 style="margin:0;">Enlaces por Promotor (<span id="aud-contador-promotores">0</span>)</h3>
+                <small style="color:#6b7280; font-size:0.82rem;">Envía al promotor su enlace único para que comparta la encuesta individual a sus promovidos.</small>
+              </div>
+            </div>
+
+            <div class="filtros-bar no-print">
+              <input type="text" id="aud-prom-filtro-seccion" maxlength="4" placeholder="Filtrar sección..." oninput="renderizarEnlacesPromotoresAuditoria()" />
+              <input type="text" id="aud-prom-filtro-busqueda" placeholder="Buscar promotor o localidad..." oninput="renderizarEnlacesPromotoresAuditoria()" />
+            </div>
+
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sección</th>
+                    <th>Promotor</th>
+                    <th>Teléfono</th>
+                    <th>Avance Auditoría</th>
+                    <th class="no-print">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="aud-tabla-promotores-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: CONFIGURACIÓN DE LÍNEAS WHATSAPP BUSINESS -->
+        <div id="aud-panel-lineas" class="oculto">
+          <div class="card">
+            <div class="card-header-flex">
+              <div>
+                <h3 style="margin:0;">📱 Configuración de WhatsApp Business (Opcional)</h3>
+                <small style="color:#6b7280; font-size:0.82rem;">Mientras esté desactivado o sin números, la encuesta se guarda en el sistema sin abrir WhatsApp. Habilítalo cuando tengas tus líneas listas.</small>
+              </div>
+            </div>
+
+            <form id="form-aud-config" class="form-grid" autocomplete="off">
+              <div class="campo campo-completo">
+                <label class="switch-config-box">
+                  <input type="checkbox" id="aud-cfg-wa-habilitado" />
+                  <span>
+                    <strong>Activar envío final a WhatsApp Business</strong>
+                    <small style="display:block; color:#6b7280; font-weight:normal;">Al terminar la encuesta, el ciudadano verá el botón para mandar su folio al número asignado.</small>
+                  </span>
+                </label>
+              </div>
+              <div class="campo">
+                <label for="aud-cfg-modo-reparto">Modo de reparto entre líneas</label>
+                <select id="aud-cfg-modo-reparto">
+                  <option value="ROTACION">Rotación automática (reparto equitativo)</option>
+                  <option value="ZONAS">Por rango de zonas (ej. Zonas 1–10 / 11–20)</option>
+                </select>
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" class="btn btn-morado">💾 Guardar Configuración</button>
+              </div>
+            </form>
+            <div id="aud-estado-config" class="alerta-ine oculto" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-bottom:12px;">Agregar Línea de WhatsApp Business</h3>
+            <form id="form-aud-linea" class="form-grid" autocomplete="off">
+              <div class="campo">
+                <label for="aud-lin-nombre">Operador / Etiqueta *</label>
+                <input type="text" id="aud-lin-nombre" required autocomplete="off" placeholder="EJ. LINEA 1 · AUDITORIA CENTRO" />
+              </div>
+              <div class="campo">
+                <label for="aud-lin-telefono">Número WhatsApp (10 dígitos) *</label>
+                <input type="tel" id="aud-lin-telefono" maxlength="10" required autocomplete="off" placeholder="9141234567" />
+              </div>
+              <div class="campo">
+                <label for="aud-lin-zona-ini">Zona Inicio (1–20)</label>
+                <input type="number" id="aud-lin-zona-ini" min="1" max="20" value="1" />
+              </div>
+              <div class="campo">
+                <label for="aud-lin-zona-fin">Zona Fin (1–20)</label>
+                <input type="number" id="aud-lin-zona-fin" min="1" max="20" value="20" />
+              </div>
+              <div class="campo-acciones">
+                <button type="submit" class="btn btn-verde">➕ Agregar Línea WhatsApp</button>
+              </div>
+            </form>
+            <div id="aud-estado-lineas" class="alerta-ine oculto" style="margin-top:10px;"></div>
+
+            <div class="tabla-wrap" style="margin-top:16px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Operador / Etiqueta</th>
+                    <th>Número</th>
+                    <th>Zonas</th>
+                    <th>Folios Asignados</th>
+                    <th>Estado</th>
+                    <th class="no-print">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="aud-tabla-lineas-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: DIAGNÓSTICO DE NECESIDADES COMUNITARIAS -->
+        <div id="aud-panel-necesidades" class="oculto">
+          <div class="card">
+            <div class="card-header-flex">
+              <h3>Concentrado de Necesidades Reportadas</h3>
+            </div>
+            <div class="tabla-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Categoría de Necesidad</th>
+                    <th>Total Menciones</th>
+                    <th>% del Total</th>
+                  </tr>
+                </thead>
+                <tbody id="aud-tabla-necesidades-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
            6. USUARIOS Y EQUIPO
            ========================================== -->
       <section id="sec-usuarios" class="vista-seccion oculto">
@@ -1838,5 +2176,6 @@
   <script src="js/mi-zona.js"></script>
   <script src="js/usuarios.js"></script>
   <script src="js/jornada.js"></script>
+  <script src="js/auditoria.js"></script>
 </body>
 </html>

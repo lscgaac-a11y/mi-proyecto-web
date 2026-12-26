@@ -1,5 +1,6 @@
 try { require('dotenv').config(); } catch (_) {}
 
+const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -74,6 +75,38 @@ function obtenerUrlSistema(req) {
     if (host) return `${proto}://${host}`;
   }
   return '';
+}
+
+function generarTokenSeguro(bytes = 12) {
+  return crypto.randomBytes(bytes).toString('hex');
+}
+
+function normalizarTelefono10(tel) {
+  const digitos = String(tel || '').replace(/\D/g, '');
+  if (digitos.length === 12 && digitos.startsWith('52')) return digitos.slice(2);
+  if (digitos.length === 13 && digitos.startsWith('521')) return digitos.slice(3);
+  return digitos;
+}
+
+function esTelefonoInvalidoOFalso(tel10) {
+  if (!/^\d{10}$/.test(tel10)) return true;
+  if (/^(\d)\1{9}$/.test(tel10)) return true;
+  const patronesFalsos = new Set(['1234567890', '0123456789', '9876543210', '1112223334']);
+  return patronesFalsos.has(tel10);
+}
+
+function generarFolioAuditoria(seccion) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let sufijo = '';
+  for (let i = 0; i < 4; i++) {
+    sufijo += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `AUD-${normalizarSeccion(seccion) || '0000'}-${sufijo}`;
+}
+
+function obtenerIPCliente(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return (forwarded || req.ip || '').slice(0, 80);
 }
 
 function construirPlantillaCorreoCredenciales({
@@ -197,7 +230,6 @@ function construirPlantillaCorreoCredenciales({
 }
 
 async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, texto, html }) {
-  // Prioridad 1: API HTTPS de Brevo (puerto 443, no bloqueado por Render)
   if (process.env.BREVO_API_KEY && process.env.BREVO_SENDER_EMAIL) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -242,7 +274,6 @@ async function enviarCorreoCredenciales({ correoDestino, nombreDestino, asunto, 
     }
   }
 
-  // Respaldo: SMTP tradicional (solo si el servidor permite salida por 465/587)
   const transporter = obtenerTransportadorCorreo();
   if (!transporter) {
     return { enviado: false, motivo: 'Falta configurar BREVO_API_KEY y BREVO_SENDER_EMAIL en Render' };
@@ -458,6 +489,121 @@ function obtenerPrimerParCoordenadas(coords) {
   return null;
 }
 
+// ==========================================
+// VALIDACIÓN GEOMÉTRICA SILENCIOSA CONTRA LAS 60 SECCIONES GEOJSON
+// ==========================================
+function puntoEnAnilloGeoJSON(lng, lat, anillo) {
+  if (!Array.isArray(anillo) || anillo.length < 3) return false;
+  let dentro = false;
+  for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i++) {
+    const xi = Number(anillo[i][0]);
+    const yi = Number(anillo[i][1]);
+    const xj = Number(anillo[j][0]);
+    const yj = Number(anillo[j][1]);
+    const intersecta = ((yi > lat) !== (yj > lat)) &&
+      (lng < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersecta) dentro = !dentro;
+  }
+  return dentro;
+}
+
+function puntoEnGeometriaGeoJSON(lng, lat, geom) {
+  if (!geom || !geom.coordinates) return false;
+  if (geom.type === 'Polygon') {
+    if (!puntoEnAnilloGeoJSON(lng, lat, geom.coordinates[0])) return false;
+    for (let h = 1; h < geom.coordinates.length; h++) {
+      if (puntoEnAnilloGeoJSON(lng, lat, geom.coordinates[h])) return false;
+    }
+    return true;
+  }
+  if (geom.type === 'MultiPolygon') {
+    return geom.coordinates.some(poly => {
+      if (!puntoEnAnilloGeoJSON(lng, lat, poly[0])) return false;
+      for (let h = 1; h < poly.length; h++) {
+        if (puntoEnAnilloGeoJSON(lng, lat, poly[h])) return false;
+      }
+      return true;
+    });
+  }
+  return false;
+}
+
+async function detectarSeccionPorCoordenadas(lat, lng) {
+  try {
+    let geojson = null;
+    const dbRes = await pool.query('SELECT geojson FROM mapa_cartografia WHERE id = 1');
+    if (dbRes.rows.length > 0) {
+      geojson = JSON.parse(dbRes.rows[0].geojson);
+    } else {
+      const rutaLocal = path.join(__dirname, 'public', 'mapas', 'cunduacan_secciones.geojson');
+      if (fs.existsSync(rutaLocal)) {
+        geojson = JSON.parse(fs.readFileSync(rutaLocal, 'utf8'));
+      }
+    }
+    if (!geojson || !Array.isArray(geojson.features) || geojson.features.length === 0) {
+      return { disponible: false, seccionDetectada: '' };
+    }
+    for (const f of geojson.features) {
+      if (puntoEnGeometriaGeoJSON(lng, lat, f.geometry)) {
+        return {
+          disponible: true,
+          seccionDetectada: normalizarSeccion(f.properties?.SECCION || '')
+        };
+      }
+    }
+    return { disponible: true, seccionDetectada: '' };
+  } catch {
+    return { disponible: false, seccionDetectada: '' };
+  }
+}
+
+async function obtenerZonaDeSeccion(seccion) {
+  const secNorm = normalizarSeccion(seccion);
+  if (!secNorm) return null;
+  const res = await pool.query('SELECT zona, rutas, secciones, detalle_rutas FROM configuracion_zonas');
+  for (const row of res.rows) {
+    const detalle = parsearDetalleRutasFila(row);
+    for (const item of detalle) {
+      if (item.secciones.includes(secNorm)) {
+        return Number(row.zona);
+      }
+    }
+  }
+  return null;
+}
+
+async function seleccionarLineaWhatsAppParaAuditoria(seccion) {
+  const cfgRes = await pool.query('SELECT wa_habilitado, modo_reparto FROM auditoria_config WHERE id = 1');
+  const cfg = cfgRes.rows[0] || { wa_habilitado: false, modo_reparto: 'ROTACION' };
+  if (!cfg.wa_habilitado) return null;
+
+  const lineasRes = await pool.query(
+    'SELECT * FROM auditoria_lineas_wa WHERE activa = TRUE ORDER BY total_asignados ASC, id ASC'
+  );
+  const lineas = lineasRes.rows;
+  if (lineas.length === 0) return null;
+
+  let elegida = null;
+  if (cfg.modo_reparto === 'ZONAS') {
+    const zonaNum = await obtenerZonaDeSeccion(seccion);
+    if (zonaNum) {
+      elegida = lineas.find(
+        l => zonaNum >= Number(l.zona_inicio || 1) && zonaNum <= Number(l.zona_fin || 20)
+      );
+    }
+  }
+  if (!elegida) {
+    elegida = lineas[0];
+  }
+
+  await pool.query(
+    'UPDATE auditoria_lineas_wa SET total_asignados = COALESCE(total_asignados, 0) + 1 WHERE id = $1',
+    [elegida.id]
+  );
+
+  return elegida;
+}
+
 function validarDisponibilidadEstructuraEnLista(registrosExistentes, { idExcluir, rol, zonaPrincipal, zonasArr, rutaFinal, seccionesArr }) {
   const rolNorm = rol === 'Coordinador de Sección' ? 'Jefe de Sección' : String(rol || '').trim();
   const otros = registrosExistentes.filter(item => !idExcluir || String(item.id) !== String(idExcluir));
@@ -558,9 +704,9 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
         localidad = $6,
         referencia = $7,
         es_externo = FALSE,
-        lat = $8::double precision,
-        lng = $9::double precision,
-        geo_precision = $10
+        lat = COALESCE($8::double precision, lat),
+        lng = COALESCE($9::double precision, lng),
+        geo_precision = CASE WHEN $8::double precision IS NOT NULL THEN $10 ELSE geo_precision END
       WHERE id = $11`,
       [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, lat, lng, geoPrecision, porEstId.rows[0].id]
     );
@@ -605,9 +751,9 @@ async function sincronizarIntegranteEstructuraASimpatizantes(regEst) {
 
   await pool.query(
     `INSERT INTO simpatizantes (
-      nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id, lat, lng, geo_precision
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8, $9::double precision, $10::double precision, $11)`,
-    [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, regEst.id, lat, lng, geoPrecision]
+      nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, estructura_id, lat, lng, geo_precision, token_auditoria
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8, $9::double precision, $10::double precision, $11, $12)`,
+    [nombreCompleto, curp, claveElector, telefono, seccionVoto, localidad, referencia, regEst.id, lat, lng, geoPrecision, generarTokenSeguro()]
   );
 }
 
@@ -615,6 +761,28 @@ async function sincronizarTodaEstructuraASimpatizantes() {
   const res = await pool.query('SELECT * FROM estructura ORDER BY id ASC');
   for (const row of res.rows) {
     await sincronizarIntegranteEstructuraASimpatizantes(row);
+  }
+}
+
+async function asegurarTokensAuditoria() {
+  const promsSinToken = await pool.query(
+    "SELECT id FROM promotores WHERE token_auditoria IS NULL OR token_auditoria = ''"
+  );
+  for (const row of promsSinToken.rows) {
+    await pool.query(
+      'UPDATE promotores SET token_auditoria = $1 WHERE id = $2',
+      [generarTokenSeguro(), row.id]
+    );
+  }
+
+  const simpsSinToken = await pool.query(
+    "SELECT id FROM simpatizantes WHERE (token_auditoria IS NULL OR token_auditoria = '') AND COALESCE(es_externo, FALSE) = FALSE"
+  );
+  for (const row of simpsSinToken.rows) {
+    await pool.query(
+      'UPDATE simpatizantes SET token_auditoria = $1 WHERE id = $2',
+      [generarTokenSeguro(), row.id]
+    );
   }
 }
 
@@ -670,6 +838,74 @@ async function generarRapidoConReintentos(ai, solicitud, maxIntentos = 3) {
     }
   }
   throw ultimoError;
+}
+
+// ==========================================
+// AUDITORÍA DE SIMPATIZANTES Y LÍNEAS WHATSAPP: TABLAS POSTGRESQL
+// ==========================================
+async function inicializarTablasAuditoria() {
+  await pool.query(`
+    ALTER TABLE promotores ADD COLUMN IF NOT EXISTS token_auditoria VARCHAR(64);
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS token_auditoria VARCHAR(64);
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS auditoria_estado VARCHAR(30) DEFAULT 'PENDIENTE';
+    ALTER TABLE simpatizantes ADD COLUMN IF NOT EXISTS auditoria_folio VARCHAR(40) DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS auditoria_config (
+      id INTEGER PRIMARY KEY,
+      wa_habilitado BOOLEAN NOT NULL DEFAULT FALSE,
+      modo_reparto VARCHAR(20) NOT NULL DEFAULT 'ROTACION',
+      actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    INSERT INTO auditoria_config (id, wa_habilitado, modo_reparto)
+    VALUES (1, FALSE, 'ROTACION')
+    ON CONFLICT (id) DO NOTHING;
+
+    CREATE TABLE IF NOT EXISTS auditoria_lineas_wa (
+      id SERIAL PRIMARY KEY,
+      nombre_operador VARCHAR(120) NOT NULL,
+      telefono VARCHAR(20) NOT NULL,
+      activa BOOLEAN NOT NULL DEFAULT TRUE,
+      zona_inicio INTEGER NOT NULL DEFAULT 1,
+      zona_fin INTEGER NOT NULL DEFAULT 20,
+      total_asignados INTEGER NOT NULL DEFAULT 0,
+      creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS auditoria_respuestas (
+      id SERIAL PRIMARY KEY,
+      simpatizante_id INTEGER UNIQUE NOT NULL,
+      promotor_nombre VARCHAR(200) DEFAULT '',
+      seccion VARCHAR(10) NOT NULL,
+      folio VARCHAR(40) UNIQUE NOT NULL,
+      telefono_confirmado VARCHAR(20) UNIQUE NOT NULL,
+      conoce_promotor VARCHAR(40) NOT NULL,
+      apoya_proyecto VARCHAR(40) NOT NULL,
+      necesidad_categoria VARCHAR(80) NOT NULL,
+      necesidad_detalle TEXT DEFAULT '',
+      lat DOUBLE PRECISION NOT NULL,
+      lng DOUBLE PRECISION NOT NULL,
+      accuracy_metros INTEGER DEFAULT 0,
+      dentro_seccion BOOLEAN,
+      seccion_detectada VARCHAR(10) DEFAULT '',
+      device_hash VARCHAR(80) DEFAULT '',
+      ip_origen VARCHAR(80) DEFAULT '',
+      alertas TEXT DEFAULT '[]',
+      linea_wa_id INTEGER,
+      linea_wa_telefono VARCHAR(20) DEFAULT '',
+      wa_confirmado BOOLEAN NOT NULL DEFAULT FALSE,
+      wa_telefono_recibido VARCHAR(20) DEFAULT '',
+      estado VARCHAR(30) NOT NULL DEFAULT 'WEB_RECIBIDA',
+      creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_prom_token_aud ON promotores(token_auditoria) WHERE token_auditoria IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_simp_token_aud ON simpatizantes(token_auditoria) WHERE token_auditoria IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_aud_resp_seccion ON auditoria_respuestas(seccion);
+    CREATE INDEX IF NOT EXISTS idx_aud_resp_estado ON auditoria_respuestas(estado);
+  `);
+
+  await asegurarTokensAuditoria();
 }
 
 // ==========================================
@@ -801,6 +1037,9 @@ async function inicializarBD() {
       lat DOUBLE PRECISION,
       lng DOUBLE PRECISION,
       geo_precision VARCHAR(20) DEFAULT '',
+      token_auditoria VARCHAR(64),
+      auditoria_estado VARCHAR(30) DEFAULT 'PENDIENTE',
+      auditoria_folio VARCHAR(40) DEFAULT '',
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
@@ -822,6 +1061,7 @@ async function inicializarBD() {
       lat DOUBLE PRECISION,
       lng DOUBLE PRECISION,
       geo_precision VARCHAR(20) DEFAULT '',
+      token_auditoria VARCHAR(64),
       creado_en TIMESTAMP DEFAULT NOW()
     );
 
@@ -901,8 +1141,572 @@ async function inicializarBD() {
   `);
 
   await inicializarTablasJornada();
+  await inicializarTablasAuditoria();
   await sincronizarTodaEstructuraASimpatizantes();
 }
+
+// ==========================================
+// AUDITORÍA PÚBLICA (SIN LOGIN): ENLACE DE PROMOTOR Y ENCUESTA DE SIMPATIZANTE
+// ==========================================
+app.get('/api/publico/promotor/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 8) {
+      return res.status(404).json({ error: 'Enlace de promotor no válido.' });
+    }
+
+    const promRes = await pool.query(
+      'SELECT id, nombre, seccion, telefono, localidad FROM promotores WHERE token_auditoria = $1 LIMIT 1',
+      [token]
+    );
+    if (promRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Enlace de promotor no encontrado o expirado.' });
+    }
+
+    const promotor = promRes.rows[0];
+    const nombrePromNorm = normalizarTexto(promotor.nombre);
+
+    const simpsRes = await pool.query(
+      `SELECT id, nombre, seccion, telefono, token_auditoria, auditoria_estado, auditoria_folio
+       FROM simpatizantes
+       WHERE COALESCE(es_externo, FALSE) = FALSE
+         AND UPPER(TRIM(COALESCE(referencia, ''))) = $1
+       ORDER BY nombre ASC`,
+      [nombrePromNorm]
+    );
+
+    const urlBase = obtenerUrlSistema(req);
+    const promovidos = [];
+    for (const s of simpsRes.rows) {
+      let tok = s.token_auditoria;
+      if (!tok) {
+        tok = generarTokenSeguro();
+        await pool.query('UPDATE simpatizantes SET token_auditoria = $1 WHERE id = $2', [tok, s.id]);
+      }
+      const estadoPublico = s.auditoria_estado && s.auditoria_estado !== 'PENDIENTE'
+        ? 'CONTESTADA'
+        : 'PENDIENTE';
+      promovidos.push({
+        id: s.id,
+        nombre: s.nombre,
+        seccion: s.seccion,
+        telefono_10: normalizarTelefono10(s.telefono),
+        estado: estadoPublico,
+        enlace_encuesta: urlBase ? `${urlBase}/?encuesta=${tok}` : `/?encuesta=${tok}`
+      });
+    }
+
+    res.json({
+      ok: true,
+      promotor: {
+        nombre: promotor.nombre,
+        seccion: promotor.seccion,
+        localidad: promotor.localidad || ''
+      },
+      promovidos
+    });
+  } catch (err) {
+    console.error('Error GET /api/publico/promotor/:token:', err);
+    res.status(500).json({ error: 'Error al cargar la lista del promotor.' });
+  }
+});
+
+app.get('/api/publico/encuesta/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 8) {
+      return res.status(404).json({ error: 'Enlace de encuesta no válido.' });
+    }
+
+    const simpRes = await pool.query(
+      `SELECT id, nombre, seccion, telefono, referencia, auditoria_estado, auditoria_folio
+       FROM simpatizantes
+       WHERE token_auditoria = $1 AND COALESCE(es_externo, FALSE) = FALSE
+       LIMIT 1`,
+      [token]
+    );
+    if (simpRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Este enlace no existe o ya no está disponible.' });
+    }
+
+    const s = simpRes.rows[0];
+    const respRes = await pool.query(
+      'SELECT folio, linea_wa_telefono FROM auditoria_respuestas WHERE simpatizante_id = $1 LIMIT 1',
+      [s.id]
+    );
+    const yaContestada = respRes.rows.length > 0;
+    const cfgRes = await pool.query('SELECT wa_habilitado FROM auditoria_config WHERE id = 1');
+    const waHabilitado = Boolean(cfgRes.rows[0]?.wa_habilitado);
+
+    let waUrl = '';
+    if (yaContestada && waHabilitado && respRes.rows[0].linea_wa_telefono) {
+      const msg = `Hola, ya confirmé mi participación en Cunduacán 2027. Folio: ${respRes.rows[0].folio}`;
+      waUrl = `https://wa.me/52${respRes.rows[0].linea_wa_telefono}?text=${encodeURIComponent(msg)}`;
+    }
+
+    res.json({
+      ok: true,
+      ya_contestada: yaContestada,
+      folio: yaContestada ? respRes.rows[0].folio : '',
+      wa_habilitado: waHabilitado && Boolean(waUrl),
+      wa_url: waUrl,
+      simpatizante: {
+        nombre: s.nombre,
+        seccion: s.seccion,
+        promotor: s.referencia || 'TU PROMOTOR',
+        telefono_sugerido: normalizarTelefono10(s.telefono)
+      }
+    });
+  } catch (err) {
+    console.error('Error GET /api/publico/encuesta/:token:', err);
+    res.status(500).json({ error: 'Error al consultar la encuesta.' });
+  }
+});
+
+app.post('/api/publico/encuesta/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 8) {
+      return res.status(404).json({ error: 'Enlace de encuesta no válido.' });
+    }
+
+    const simpRes = await pool.query(
+      `SELECT id, nombre, seccion, telefono, referencia, estructura_id
+       FROM simpatizantes
+       WHERE token_auditoria = $1 AND COALESCE(es_externo, FALSE) = FALSE
+       LIMIT 1`,
+      [token]
+    );
+    if (simpRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Este enlace no existe o ya no está disponible.' });
+    }
+
+    const s = simpRes.rows[0];
+
+    const yaExisteSimp = await pool.query(
+      'SELECT folio FROM auditoria_respuestas WHERE simpatizante_id = $1 LIMIT 1',
+      [s.id]
+    );
+    if (yaExisteSimp.rows.length > 0) {
+      return res.status(409).json({
+        error: `Esta encuesta ya fue enviada anteriormente (Folio ${yaExisteSimp.rows[0].folio}).`
+      });
+    }
+
+    const tel10 = normalizarTelefono10(req.body.telefono);
+    if (esTelefonoInvalidoOFalso(tel10)) {
+      return res.status(400).json({
+        error: 'Ingresa un número de teléfono celular válido de 10 dígitos.'
+      });
+    }
+
+    const yaExisteTel = await pool.query(
+      'SELECT id, folio FROM auditoria_respuestas WHERE telefono_confirmado = $1 LIMIT 1',
+      [tel10]
+    );
+    if (yaExisteTel.rows.length > 0) {
+      return res.status(409).json({
+        codigo: 'TELEFONO_DUPLICADO',
+        error: 'Este número telefónico ya registró una encuesta. Solo se permite una participación por número.'
+      });
+    }
+
+    const lat = normalizarCoordenada(req.body.lat, -90, 90);
+    const lng = normalizarCoordenada(req.body.lng, -180, 180);
+    if (lat === null || lng === null) {
+      return res.status(400).json({
+        codigo: 'PERMISO_REQUERIDO',
+        error: 'Tu encuesta no se envía si no aceptas el permiso solicitado por el navegador.'
+      });
+    }
+
+    const conoceValidos = new Set(['SI_INVITO', 'CONOZCO_NO_REGISTRO', 'NO_CONOZCO']);
+    const apoyaValidos = new Set(['SI_APOYO', 'VALORANDO', 'NO_INTERESA']);
+
+    const conocePromotor = conoceValidos.has(String(req.body.conoce_promotor || '').toUpperCase())
+      ? String(req.body.conoce_promotor).toUpperCase()
+      : '';
+    const apoyaProyecto = apoyaValidos.has(String(req.body.apoya_proyecto || '').toUpperCase())
+      ? String(req.body.apoya_proyecto).toUpperCase()
+      : '';
+    const necesidadCategoria = normalizarTexto(req.body.necesidad_categoria || '').slice(0, 80);
+    const necesidadDetalle = String(req.body.necesidad_detalle || '').trim().slice(0, 300);
+
+    if (!conocePromotor || !apoyaProyecto || !necesidadCategoria) {
+      return res.status(400).json({
+        error: 'Responde las 3 preguntas antes de enviar tu encuesta.'
+      });
+    }
+
+    const accuracyMetros = Math.max(0, Math.min(99999, Math.round(Number(req.body.accuracy) || 0)));
+    const deviceHash = String(req.body.device_hash || '').trim().slice(0, 80);
+    const ipOrigen = obtenerIPCliente(req);
+
+    // Validaciones silenciosas anti-fraude (no bloquean el envío, quedan para auditoría)
+    const alertas = [];
+    const telPadron = normalizarTelefono10(s.telefono);
+    if (telPadron && telPadron.length === 10 && telPadron !== tel10) {
+      alertas.push('TELEFONO_DISTINTO_AL_PADRON');
+    }
+
+    if (deviceHash) {
+      const mismoEquipo = await pool.query(
+        'SELECT COUNT(*)::int AS total FROM auditoria_respuestas WHERE device_hash = $1',
+        [deviceHash]
+      );
+      if ((mismoEquipo.rows[0]?.total || 0) >= 1) {
+        alertas.push('MISMO_DISPOSITIVO');
+      }
+    }
+
+    const geoCheck = await detectarSeccionPorCoordenadas(lat, lng);
+    let dentroSeccion = null;
+    let seccionDetectada = '';
+    if (geoCheck.disponible) {
+      seccionDetectada = geoCheck.seccionDetectada || '';
+      dentroSeccion = Boolean(seccionDetectada && seccionDetectada === normalizarSeccion(s.seccion));
+      if (!dentroSeccion) {
+        alertas.push(seccionDetectada ? `FUERA_DE_SECCION_EN_${seccionDetectada}` : 'FUERA_DE_CUNDUACAN');
+      }
+    }
+
+    if (conocePromotor === 'NO_CONOZCO') alertas.push('NO_CONOCE_PROMOTOR');
+    if (apoyaProyecto === 'NO_INTERESA') alertas.push('NO_APOYA_PROYECTO');
+
+    const folio = generarFolioAuditoria(s.seccion);
+    const lineaWA = await seleccionarLineaWhatsAppParaAuditoria(s.seccion);
+    const estadoInicial = alertas.length > 0 ? 'CON_ALERTA' : 'WEB_RECIBIDA';
+
+    await pool.query(
+      `INSERT INTO auditoria_respuestas (
+        simpatizante_id, promotor_nombre, seccion, folio, telefono_confirmado,
+        conoce_promotor, apoya_proyecto, necesidad_categoria, necesidad_detalle,
+        lat, lng, accuracy_metros, dentro_seccion, seccion_detectada,
+        device_hash, ip_origen, alertas, linea_wa_id, linea_wa_telefono, estado
+      ) VALUES (
+        $1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10::double precision, $11::double precision, $12, $13, $14,
+        $15, $16, $17, $18, $19, $20
+      )`,
+      [
+        s.id,
+        normalizarTexto(s.referencia || ''),
+        normalizarSeccion(s.seccion),
+        folio,
+        tel10,
+        conocePromotor,
+        apoyaProyecto,
+        necesidadCategoria,
+        necesidadDetalle,
+        lat,
+        lng,
+        accuracyMetros,
+        dentroSeccion,
+        seccionDetectada,
+        deviceHash,
+        ipOrigen,
+        JSON.stringify(alertas),
+        lineaWA ? lineaWA.id : null,
+        lineaWA ? lineaWA.telefono : '',
+        estadoInicial
+      ]
+    );
+
+    // Actualizar ubicación en simpatizantes (y en estructura si está vinculado)
+    await pool.query(
+      `UPDATE simpatizantes SET
+        lat = $1::double precision,
+        lng = $2::double precision,
+        geo_precision = 'GPS',
+        telefono = CASE WHEN COALESCE(TRIM(telefono), '') = '' THEN $3 ELSE telefono END,
+        auditoria_estado = $4,
+        auditoria_folio = $5
+       WHERE id = $6`,
+      [lat, lng, tel10, estadoInicial, folio, s.id]
+    );
+
+    if (s.estructura_id) {
+      await pool.query(
+        `UPDATE estructura SET
+          lat = COALESCE(lat, $1::double precision),
+          lng = COALESCE(lng, $2::double precision),
+          geo_precision = CASE WHEN lat IS NULL THEN 'GPS' ELSE geo_precision END
+         WHERE id = $3`,
+        [lat, lng, s.estructura_id]
+      );
+    }
+
+    let waUrl = '';
+    const mensajeWA = `Hola, ya confirmé mi participación en Cunduacán 2027. Folio: ${folio}`;
+    if (lineaWA && lineaWA.telefono) {
+      waUrl = `https://wa.me/52${lineaWA.telefono}?text=${encodeURIComponent(mensajeWA)}`;
+    }
+
+    res.status(201).json({
+      ok: true,
+      folio,
+      wa_habilitado: Boolean(waUrl),
+      wa_url: waUrl,
+      mensaje_wa: mensajeWA
+    });
+  } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({
+        codigo: 'TELEFONO_DUPLICADO',
+        error: 'Este número telefónico ya registró una encuesta. Solo se permite una participación por número.'
+      });
+    }
+    console.error('Error POST /api/publico/encuesta/:token:', err);
+    res.status(500).json({ error: 'No se pudo guardar tu encuesta. Intenta de nuevo.' });
+  }
+});
+
+// ==========================================
+// AUDITORÍA ADMIN: CONFIGURACIÓN, LÍNEAS WHATSAPP, ENLACES Y TABLERO
+// ==========================================
+app.get('/api/auditoria/config', async (_req, res) => {
+  try {
+    const [cfgRes, lineasRes] = await Promise.all([
+      pool.query('SELECT wa_habilitado, modo_reparto, actualizado_en FROM auditoria_config WHERE id = 1'),
+      pool.query('SELECT * FROM auditoria_lineas_wa ORDER BY id ASC')
+    ]);
+    res.json({
+      config: cfgRes.rows[0] || { wa_habilitado: false, modo_reparto: 'ROTACION' },
+      lineas: lineasRes.rows
+    });
+  } catch (err) {
+    console.error('Error GET /api/auditoria/config:', err);
+    res.status(500).json({ error: 'Error al consultar la configuración de auditoría.' });
+  }
+});
+
+app.patch('/api/auditoria/config', async (req, res) => {
+  try {
+    const waHabilitado = Boolean(req.body.wa_habilitado);
+    const modoReparto = req.body.modo_reparto === 'ZONAS' ? 'ZONAS' : 'ROTACION';
+
+    const result = await pool.query(
+      `UPDATE auditoria_config
+       SET wa_habilitado = $1, modo_reparto = $2, actualizado_en = CURRENT_TIMESTAMP
+       WHERE id = 1
+       RETURNING *`,
+      [waHabilitado, modoReparto]
+    );
+    res.json({ ok: true, config: result.rows[0] });
+  } catch (err) {
+    console.error('Error PATCH /api/auditoria/config:', err);
+    res.status(500).json({ error: 'Error al actualizar configuración de WhatsApp.' });
+  }
+});
+
+app.post('/api/auditoria/lineas', async (req, res) => {
+  try {
+    const nombreOperador = normalizarTexto(req.body.nombre_operador || '');
+    const telefono = normalizarTelefono10(req.body.telefono || '');
+    const zonaInicio = Math.max(1, Math.min(20, Number(req.body.zona_inicio) || 1));
+    const zonaFin = Math.max(zonaInicio, Math.min(20, Number(req.body.zona_fin) || 20));
+    const activa = req.body.activa !== false;
+
+    if (!nombreOperador) {
+      return res.status(400).json({ error: 'Escribe el nombre del operador o etiqueta de la línea.' });
+    }
+    if (esTelefonoInvalidoOFalso(telefono)) {
+      return res.status(400).json({ error: 'Ingresa un número de WhatsApp Business válido a 10 dígitos.' });
+    }
+
+    const inserted = await pool.query(
+      `INSERT INTO auditoria_lineas_wa (nombre_operador, telefono, activa, zona_inicio, zona_fin)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [nombreOperador, telefono, activa, zonaInicio, zonaFin]
+    );
+    res.status(201).json({ ok: true, linea: inserted.rows[0] });
+  } catch (err) {
+    console.error('Error POST /api/auditoria/lineas:', err);
+    res.status(500).json({ error: 'Error al agregar línea de WhatsApp.' });
+  }
+});
+
+app.patch('/api/auditoria/lineas/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const activa = Boolean(req.body.activa);
+    const result = await pool.query(
+      'UPDATE auditoria_lineas_wa SET activa = $1 WHERE id = $2 RETURNING *',
+      [activa, id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Línea no encontrada.' });
+    }
+    res.json({ ok: true, linea: result.rows[0] });
+  } catch (err) {
+    console.error('Error PATCH /api/auditoria/lineas/:id:', err);
+    res.status(500).json({ error: 'Error al actualizar estado de la línea.' });
+  }
+});
+
+app.delete('/api/auditoria/lineas/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM auditoria_lineas_wa WHERE id = $1', [Number(req.params.id)]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error DELETE /api/auditoria/lineas/:id:', err);
+    res.status(500).json({ error: 'Error al eliminar línea de WhatsApp.' });
+  }
+});
+
+app.get('/api/auditoria/promotores-enlaces', async (req, res) => {
+  try {
+    await asegurarTokensAuditoria();
+    const [promsRes, simpsRes] = await Promise.all([
+      pool.query('SELECT id, nombre, telefono, seccion, localidad, token_auditoria FROM promotores ORDER BY seccion ASC, nombre ASC'),
+      pool.query(`
+        SELECT UPPER(TRIM(COALESCE(referencia, ''))) AS ref_norm,
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE auditoria_estado = 'AUDITADO')::int AS auditados,
+               COUNT(*) FILTER (WHERE auditoria_estado = 'WEB_RECIBIDA')::int AS web_recibidas,
+               COUNT(*) FILTER (WHERE auditoria_estado = 'CON_ALERTA')::int AS con_alerta,
+               COUNT(*) FILTER (WHERE auditoria_estado = 'RECHAZADO')::int AS rechazados
+        FROM simpatizantes
+        WHERE COALESCE(es_externo, FALSE) = FALSE
+        GROUP BY UPPER(TRIM(COALESCE(referencia, '')))
+      `)
+    ]);
+
+    const conteoPorProm = new Map();
+    simpsRes.rows.forEach(r => conteoPorProm.set(r.ref_norm, r));
+
+    const urlBase = obtenerUrlSistema(req);
+    const lista = promsRes.rows.map(p => {
+      const refNorm = normalizarTexto(p.nombre);
+      const stats = conteoPorProm.get(refNorm) || {
+        total: 0,
+        auditados: 0,
+        web_recibidas: 0,
+        con_alerta: 0,
+        rechazados: 0
+      };
+      return {
+        id: p.id,
+        nombre: p.nombre,
+        telefono: normalizarTelefono10(p.telefono),
+        seccion: p.seccion,
+        localidad: p.localidad || '',
+        token_auditoria: p.token_auditoria,
+        enlace_promotor: urlBase ? `${urlBase}/?promotor=${p.token_auditoria}` : `/?promotor=${p.token_auditoria}`,
+        ...stats
+      };
+    });
+
+    res.json(lista);
+  } catch (err) {
+    console.error('Error GET /api/auditoria/promotores-enlaces:', err);
+    res.status(500).json({ error: 'Error al obtener enlaces de promotores.' });
+  }
+});
+
+app.get('/api/auditoria/resumen', async (_req, res) => {
+  try {
+    const respRes = await pool.query(`
+      SELECT
+        r.*,
+        s.nombre AS simpatizante_nombre,
+        s.telefono AS simpatizante_telefono_padron,
+        s.localidad AS simpatizante_localidad
+      FROM auditoria_respuestas r
+      LEFT JOIN simpatizantes s ON s.id = r.simpatizante_id
+      ORDER BY r.creado_en DESC, r.id DESC
+    `);
+
+    const respuestas = respRes.rows.map(r => {
+      let alertasArr = [];
+      try { alertasArr = JSON.parse(r.alertas || '[]'); } catch (_) {}
+      return { ...r, alertas_lista: Array.isArray(alertasArr) ? alertasArr : [] };
+    });
+
+    const necesidadesMap = new Map();
+    respuestas.forEach(r => {
+      const cat = r.necesidad_categoria || 'OTRA';
+      necesidadesMap.set(cat, (necesidadesMap.get(cat) || 0) + 1);
+    });
+    const necesidades = Array.from(necesidadesMap.entries())
+      .map(([categoria, total]) => ({ categoria, total }))
+      .sort((a, b) => b.total - a.total);
+
+    res.json({
+      respuestas,
+      necesidades
+    });
+  } catch (err) {
+    console.error('Error GET /api/auditoria/resumen:', err);
+    res.status(500).json({ error: 'Error al cargar el resumen de auditoría.' });
+  }
+});
+
+app.patch('/api/auditoria/respuestas/:id/dictamen', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const estado = normalizarTexto(req.body.estado || '');
+    if (!['AUDITADO', 'RECHAZADO', 'CON_ALERTA', 'WEB_RECIBIDA'].includes(estado)) {
+      return res.status(400).json({ error: 'Dictamen no válido.' });
+    }
+
+    const waConfirmado = estado === 'AUDITADO' ? true : Boolean(req.body.wa_confirmado);
+    const waTelRecibido = normalizarTelefono10(req.body.wa_telefono_recibido || '');
+
+    const updated = await pool.query(
+      `UPDATE auditoria_respuestas
+       SET estado = $1, wa_confirmado = $2, wa_telefono_recibido = COALESCE(NULLIF($3, ''), wa_telefono_recibido)
+       WHERE id = $4
+       RETURNING *`,
+      [estado, waConfirmado, waTelRecibido, id]
+    );
+
+    if (updated.rowCount === 0) {
+      return res.status(404).json({ error: 'Respuesta de auditoría no encontrada.' });
+    }
+
+    const reg = updated.rows[0];
+    await pool.query(
+      'UPDATE simpatizantes SET auditoria_estado = $1 WHERE id = $2',
+      [estado, reg.simpatizante_id]
+    );
+
+    res.json({ ok: true, registro: reg });
+  } catch (err) {
+    console.error('Error PATCH /api/auditoria/respuestas/:id/dictamen:', err);
+    res.status(500).json({ error: 'No se pudo actualizar el dictamen.' });
+  }
+});
+
+app.delete('/api/auditoria/respuestas/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const rolSolicitante = String(
+      (req.body && req.body.rol) || req.query.rol || req.headers['x-user-rol'] || ''
+    ).trim().toLowerCase();
+    if (rolSolicitante !== 'admin') {
+      return res.status(403).json({ error: 'Solo el super usuario (admin) puede eliminar respuestas de auditoría.' });
+    }
+
+    const del = await pool.query(
+      'DELETE FROM auditoria_respuestas WHERE id = $1 RETURNING simpatizante_id',
+      [id]
+    );
+    if (del.rowCount === 0) {
+      return res.status(404).json({ error: 'Respuesta no encontrada.' });
+    }
+    await pool.query(
+      "UPDATE simpatizantes SET auditoria_estado = 'PENDIENTE', auditoria_folio = '' WHERE id = $1",
+      [del.rows[0].simpatizante_id]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error DELETE /api/auditoria/respuestas/:id:', err);
+    res.status(500).json({ error: 'No se pudo eliminar la respuesta.' });
+  }
+});
 
 // ==========================================
 // ESCANEO RÁPIDO DE CREDENCIAL INE CON VALIDACIÓN DE VIGENCIA
@@ -1363,7 +2167,7 @@ app.get('/api/mi-zona/:zona', async (req, res) => {
           [todasSecciones]
         ),
         pool.query(
-          `SELECT id, nombre, telefono, seccion, localidad, referencia, asistio, COALESCE(es_externo, FALSE) AS es_externo, lat, lng, geo_precision
+          `SELECT id, nombre, telefono, seccion, localidad, referencia, asistio, COALESCE(es_externo, FALSE) AS es_externo, lat, lng, geo_precision, auditoria_estado
            FROM simpatizantes
            WHERE seccion = ANY($1::text[]) AND lat IS NOT NULL AND lng IS NOT NULL
            ORDER BY seccion ASC, nombre ASC`,
@@ -1473,7 +2277,6 @@ async function consultarNominatimTabasco(textoConsulta) {
     const lista = await resp.json();
     if (!Array.isArray(lista) || lista.length === 0) return null;
 
-    // Priorizar coincidencias dentro de los límites geográficos de Tabasco
     const enTabasco = lista.find(item => {
       const lat = Number(item.lat);
       const lng = Number(item.lon);
@@ -1503,7 +2306,6 @@ app.get('/api/mapa/geocodificar', async (req, res) => {
 
     const direccionLimpia = limpiarDireccionINE(qRaw);
 
-    // Intento 1: dirección completa en Cunduacán, Tabasco
     const res1 = await consultarNominatimTabasco(`${direccionLimpia}, ${municipio}, Tabasco, Mexico`);
     if (res1) {
       return res.json({
@@ -1513,7 +2315,6 @@ app.get('/api/mapa/geocodificar', async (req, res) => {
       });
     }
 
-    // Intento 2: extraer nombre de colonia / ranchería / ejido quitando prefijos y números
     const localidadSimplificada = direccionLimpia
       .replace(/\b(CALLE|C\.|AV\.?|AVENIDA|CARR\.?|CARRETERA|BLVD\.?|PROL\.?|PRIV\.?|AND\.?|CLLJ\.?|S\/N|SIN NOMBRE|MZA\.?|MANZANA|LT\.?|LOTE|NUM\.?|NO\.?|INT\.?|EXT\.?|KM\.?|R\/A\.?|RANCHERIA|EJ\.?|EJIDO|COL\.?|COLONIA|FRACC\.?|POB\.?|POBLADO|VILLA)\b/g, ' ')
       .replace(/\b\d+[A-Z]?\b/g, ' ')
@@ -1798,11 +2599,12 @@ app.post('/api/simpatizantes', async (req, res) => {
     const latNorm = normalizarCoordenada(lat, -90, 90);
     const lngNorm = normalizarCoordenada(lng, -180, 180);
     const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
+    const tokenAud = esExt ? null : generarTokenSeguro();
 
     await pool.query(
       `INSERT INTO simpatizantes (
-        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo, lat, lng, geo_precision
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::double precision, $12::double precision, $13)`,
+        nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, casilla_tipo, lat, lng, geo_precision, token_auditoria
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::double precision, $12::double precision, $13, $14)`,
       [
         normalizarTexto(nombre),
         normalizarCodigoINE(curp),
@@ -1816,7 +2618,8 @@ app.post('/api/simpatizantes', async (req, res) => {
         casNorm,
         latNorm,
         lngNorm,
-        precNorm
+        precNorm,
+        tokenAud
       ]
     );
     res.json({ ok: true });
@@ -1909,6 +2712,7 @@ app.patch('/api/simpatizantes/:id/asistencia', async (req, res) => {
 
 app.delete('/api/simpatizantes/:id', async (req, res) => {
   try {
+    await pool.query('DELETE FROM auditoria_respuestas WHERE simpatizante_id = $1', [req.params.id]);
     await pool.query('DELETE FROM simpatizantes WHERE id = $1', [req.params.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -1924,7 +2728,7 @@ app.post('/api/simpatizantes/importar', async (req, res) => {
     for (const r of registros) {
       if (!r.nombre || !r.seccion) continue;
       await pool.query(
-        'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)',
+        'INSERT INTO simpatizantes (nombre, curp, clave_elector, telefono, seccion, localidad, referencia, asistio, es_externo, token_auditoria) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9)',
         [
           normalizarTexto(r.nombre),
           normalizarCodigoINE(r.curp),
@@ -1933,7 +2737,8 @@ app.post('/api/simpatizantes/importar', async (req, res) => {
           normalizarSeccion(r.seccion),
           normalizarTexto(r.localidad),
           normalizarTexto(r.referencia),
-          Boolean(r.asistio)
+          Boolean(r.asistio),
+          generarTokenSeguro()
         ]
       );
       insertados++;
@@ -1972,7 +2777,7 @@ app.post('/api/promotores', async (req, res) => {
     const precNorm = (latNorm !== null && lngNorm !== null) ? normalizarGeoPrecision(geo_precision) : '';
 
     await pool.query(
-      'INSERT INTO promotores (nombre, telefono, seccion, localidad, lat, lng, geo_precision) VALUES ($1, $2, $3, $4, $5::double precision, $6::double precision, $7)',
+      'INSERT INTO promotores (nombre, telefono, seccion, localidad, lat, lng, geo_precision, token_auditoria) VALUES ($1, $2, $3, $4, $5::double precision, $6::double precision, $7, $8)',
       [
         normalizarTexto(nombre),
         String(telefono || '').trim(),
@@ -1980,7 +2785,8 @@ app.post('/api/promotores', async (req, res) => {
         normalizarTexto(localidad),
         latNorm,
         lngNorm,
-        precNorm
+        precNorm,
+        generarTokenSeguro()
       ]
     );
     res.json({ ok: true });
@@ -2040,12 +2846,13 @@ app.post('/api/promotores/importar', async (req, res) => {
     for (const r of registros) {
       if (!r.nombre || !r.seccion) continue;
       await pool.query(
-        'INSERT INTO promotores (nombre, telefono, seccion, localidad) VALUES ($1, $2, $3, $4)',
+        'INSERT INTO promotores (nombre, telefono, seccion, localidad, token_auditoria) VALUES ($1, $2, $3, $4, $5)',
         [
           normalizarTexto(r.nombre),
           String(r.telefono || '').trim(),
           normalizarSeccion(r.seccion),
-          normalizarTexto(r.localidad)
+          normalizarTexto(r.localidad),
+          generarTokenSeguro()
         ]
       );
       insertados++;

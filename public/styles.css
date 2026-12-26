@@ -54,6 +54,257 @@ body.mapa-bloqueo-scroll {
 }
 
 /* ==========================================
+   VISTAS PÚBLICAS (ENLACE PROMOTOR Y ENCUESTA CIUDADANA)
+   ========================================== */
+.publico-wrap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 20px 14px 36px;
+  background: linear-gradient(155deg, var(--morado-oscuro) 0%, var(--morado-principal) 58%, var(--naranja-oscuro) 100%);
+}
+
+.publico-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--blanco);
+  border-radius: 16px;
+  padding: 24px 20px;
+  border-top: 5px solid var(--naranja-mc);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.28);
+}
+
+.publico-card-ancha {
+  max-width: 680px;
+}
+
+.publico-header {
+  text-align: center;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--naranja-suave);
+}
+
+.publico-header h1 {
+  font-size: 1.32rem;
+  color: var(--morado-oscuro);
+  margin-bottom: 4px;
+}
+
+.publico-header p {
+  font-size: 0.88rem;
+  color: var(--texto-suave);
+}
+
+.publico-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.publico-pregunta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.publico-pregunta > label {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--morado-oscuro);
+}
+
+.publico-pregunta input[type="tel"],
+.publico-pregunta input[type="text"] {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1.5px solid #d1d5db;
+  border-radius: 10px;
+  font-size: 0.96rem;
+  color: var(--texto);
+}
+
+.publico-pregunta input[type="tel"]:focus,
+.publico-pregunta input[type="text"]:focus {
+  outline: none;
+  border-color: var(--naranja-mc);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.18);
+}
+
+.opciones-radio-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.opcion-radio-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1.5px solid var(--morado-borde);
+  border-radius: 10px;
+  background: #faf7ff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--texto);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.opcion-radio-card:has(input:checked) {
+  border-color: var(--naranja-mc);
+  background: var(--naranja-suave);
+  color: var(--morado-oscuro);
+}
+
+.opcion-radio-card input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--morado-principal);
+  flex-shrink: 0;
+}
+
+.necesidades-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.chip-necesidad {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px;
+  border: 1.5px solid var(--morado-borde);
+  border-radius: 10px;
+  background: #faf7ff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--texto);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.chip-necesidad:has(input:checked) {
+  border-color: var(--naranja-mc);
+  background: var(--naranja-suave);
+  color: var(--morado-oscuro);
+}
+
+.chip-necesidad input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--morado-principal);
+  flex-shrink: 0;
+}
+
+.publico-exito {
+  text-align: center;
+  padding: 12px 6px;
+}
+
+.publico-exito-icono {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: var(--verde-suave);
+  color: var(--verde);
+  font-size: 1.8rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.publico-exito h3 {
+  color: var(--morado-oscuro);
+  margin-bottom: 6px;
+}
+
+.publico-folio-box {
+  margin: 14px auto 0;
+  padding: 12px 16px;
+  background: #faf7ff;
+  border: 1.5px dashed var(--morado-principal);
+  border-radius: 10px;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.publico-folio-box span {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+  font-weight: 700;
+}
+
+.publico-folio-box strong {
+  font-size: 1.15rem;
+  font-family: monospace;
+  color: var(--morado-oscuro);
+  letter-spacing: 0.6px;
+}
+
+.promovidos-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.promovido-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  background: #faf7ff;
+  border: 1.5px solid var(--morado-borde);
+  border-radius: 10px;
+}
+
+.promovido-item-card.contestado {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.switch-config-box {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #faf7ff;
+  border: 1.5px solid var(--morado-borde);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.switch-config-box input {
+  width: 20px !important;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--morado-principal);
+  flex-shrink: 0;
+}
+
+.alerta-pill {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+/* ==========================================
    PANTALLA DE LOGIN (MORADO + NARANJA MC)
    ========================================== */
 .login-wrap {
@@ -1140,7 +1391,6 @@ tr.fila-detalle-promotor > td {
   background: var(--morado-hover);
 }
 
-/* Botón naranja Movimiento Ciudadano */
 .btn-verde {
   background: var(--naranja-oscuro);
   color: var(--blanco);
@@ -1211,6 +1461,11 @@ tr.fila-detalle-promotor > td {
 .badge-ambar {
   background: var(--ambar-suave);
   color: var(--ambar);
+}
+
+.badge-rojo {
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 /* ==========================================
@@ -1316,6 +1571,10 @@ tr.fila-detalle-promotor > td {
   .form-grid,
   .filtros-bar,
   .barra-logos-pdf {
+    grid-template-columns: 1fr;
+  }
+
+  .necesidades-grid {
     grid-template-columns: 1fr;
   }
 

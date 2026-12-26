@@ -1,4 +1,4 @@
-const CACHE_NAME = 'territorial-cunduacan-v4';
+const CACHE_NAME = 'territorial-cunduacan-v5';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -12,7 +12,8 @@ const APP_SHELL_ASSETS = [
   '/js/estructura.js',
   '/js/mi-zona.js',
   '/js/usuarios.js',
-  '/js/jornada.js'
+  '/js/jornada.js',
+  '/js/auditoria.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -58,7 +59,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
+          if (networkResponse && networkResponse.ok && !url.search) {
             const copy = networkResponse.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
           }
